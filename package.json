@@ -1,0 +1,30 @@
+{
+  "name": "varient",
+  "version": "1.0.0",
+  "private": true,
+  "workspaces": [
+    "client",
+    "server"
+  ],
+  "scripts": {
+    "dev": "concurrently --kill-others --names client,server \"npm run dev --workspace=@varient/client\" \"npm run dev --workspace=@varient/server\"",
+    "dev:client": "npm run dev --workspace=@varient/client",
+    "dev:server": "npm run dev --workspace=@varient/server",
+    "build": "npm run build --workspace=@varient/client",
+    "start": "npm run start --workspace=@varient/server",
+    "db:up": "docker compose up -d postgres",
+    "db:down": "docker compose down",
+    "db:reset": "docker compose down -v && docker compose up -d postgres",
+    "db:ps": "docker compose ps postgres",
+    "db:logs": "docker compose logs -f postgres",
+    "prisma:validate": "prisma validate --schema server/prisma/schema.prisma",
+    "prisma:migrate": "prisma migrate dev --schema server/prisma/schema.prisma",
+    "prisma:migrate:status": "prisma migrate status --schema server/prisma/schema.prisma"
+  },
+  "devDependencies": {
+    "concurrently": "^9.2.0"
+  },
+  "engines": {
+    "node": ">=20.19.0"
+  }
+}

@@ -1,0 +1,25 @@
+{
+	"name": "@varient/server",
+	"version": "1.0.0",
+	"private": true,
+	"type": "module",
+	"scripts": {
+		"dev": "node --watch src/server.js",
+		"start": "node src/server.js"
+	},
+	"dependencies": {
+		"@better-auth/prisma-adapter": "^1.7.32",
+		"@prisma/adapter-pg": "^7.10.1",
+		"@prisma/client": "^7.10.1",
+		"better-auth": "^1.7.32",
+		"dotenv": "^17.2.0",
+		"express": "^5.1.0",
+		"pg": "^8.23.1"
+	},
+	"engines": {
+		"node": ">=20.19.0"
+	},
+	"devDependencies": {
+		"prisma": "^7.10.1"
+	}
+}
