@@ -46,6 +46,11 @@ for (const [name, value] of [
   }
 }
 
+const parsedSupabaseUrl = new URL(supabaseUrl);
+if (parsedSupabaseUrl.pathname !== '/' || parsedSupabaseUrl.search || parsedSupabaseUrl.hash) {
+  throw new Error('SUPABASE_URL must be the Supabase project URL without a path, query, or fragment.');
+}
+
 const logLevel = process.env.LOG_LEVEL ?? 'debug';
 if (!['trace', 'debug', 'info', 'warn', 'error', 'fatal'].includes(logLevel)) {
   throw new Error('LOG_LEVEL must be trace, debug, info, warn, error, or fatal.');
