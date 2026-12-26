@@ -1,10 +1,20 @@
 import { Router } from 'express';
 import {
 	createDocument,
+	createDocumentBranch,
 	createDocumentCommit,
+	completeDocumentMerge,
+	compareDocumentVersions,
 	deleteDocument,
 	getDocument,
+	getDocumentBranch,
+	getDocumentCommit,
+	listDocumentCommits,
+	listDocumentBranches,
 	listDocuments,
+	previewDocumentMerge,
+	restoreDocumentCommitHandler,
+	updateDocumentBranch,
 	updateDocument,
 } from '../controllers/documents.js';
 import { validateUuidParam } from '../lib/requestValidation.js';
@@ -13,6 +23,18 @@ export function createDocumentRouter(prisma, authMiddleware) {
 	const router = Router();
 	router.param('projectId', validateUuidParam('projectId'));
 	router.param('documentId', validateUuidParam('documentId'));
+	router.param('commitId', validateUuidParam('commitId'));
+
+	router.route('/documents/:documentId/branches')
+		.all(authMiddleware)
+		.get(listDocumentBranches(prisma))
+		.post(createDocumentBranch(prisma));
+	router.route('/documents/:documentId/branches/:branchName')
+		.all(authMiddleware)
+		.get(getDocumentBranch(prisma))
+		.patch(updateDocumentBranch(prisma));
+	router.post('/documents/:documentId/merge-preview', authMiddleware, previewDocumentMerge(prisma));
+	router.post('/documents/:documentId/merges', authMiddleware, completeDocumentMerge(prisma));
 
 	router.route('/projects/:projectId/documents')
 		.all(authMiddleware)
@@ -24,6 +46,24 @@ export function createDocumentRouter(prisma, authMiddleware) {
 		.patch(updateDocument(prisma))
 		.delete(deleteDocument(prisma));
 	router.post('/documents/:documentId/commits', authMiddleware, createDocumentCommit(prisma));
+	router.get(
+		'/documents/:documentId/compare',
+		authMiddleware,
+		compareDocumentVersions(prisma),
+	);
+	router.route('/documents/:documentId/commits')
+		.all(authMiddleware)
+		.get(listDocumentCommits(prisma));
+	router.get(
+		'/documents/:documentId/commits/:commitId',
+		authMiddleware,
+		getDocumentCommit(prisma),
+	);
+	router.post(
+		'/documents/:documentId/commits/:commitId/restore',
+		authMiddleware,
+		restoreDocumentCommitHandler(prisma),
+	);
 
 	return router;
 }

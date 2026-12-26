@@ -1,5 +1,13 @@
 import * as documents from '../services/documents.js';
-import { createCommit as commitDraft } from '../services/commits.js';
+import {
+	createCommit as commitDraft,
+	compareCommits as compareDocumentCommits,
+	getCommit as readCommit,
+	listCommits as readCommits,
+	restoreCommit as restoreDocumentCommit,
+} from '../services/commits.js';
+import * as branches from '../services/branches.js';
+import { completeMerge, previewMerge } from '../services/merges.js';
 
 export function listDocuments(prisma) {
 	return async (request, response) => {
@@ -59,8 +67,132 @@ export function createDocumentCommit(prisma) {
 		response.status(201).json({
 			commit: result.commit,
 			branch: result.branch,
-			document: documents.toDocumentResponse(result.document),
+			document: result.document,
 		});
+	};
+}
+
+export function listDocumentCommits(prisma) {
+	return async (request, response) => {
+		const commits = await readCommits(prisma, request.user.id, request.params.documentId);
+		response.json({ commits });
+	};
+}
+
+export function getDocumentCommit(prisma) {
+	return async (request, response) => {
+		const commit = await readCommit(
+			prisma,
+			request.user.id,
+			request.params.documentId,
+			request.params.commitId,
+		);
+		response.json({ commit });
+	};
+}
+
+export function compareDocumentVersions(prisma) {
+	return async (request, response) => {
+		const result = await compareDocumentCommits(
+			prisma,
+			request.user.id,
+			request.params.documentId,
+			request.query.fromCommitId,
+			request.query.toCommitId,
+		);
+		response.json({ comparison: result });
+	};
+}
+
+export function restoreDocumentCommitHandler(prisma) {
+	return async (request, response) => {
+		const result = await restoreDocumentCommit(
+			prisma,
+			request.user.id,
+			request.user.name,
+			request.params.documentId,
+			request.params.commitId,
+			request.body,
+		);
+		response.status(201).json({
+			commit: result.commit,
+			branch: result.branch,
+			restoredFrom: result.restoredFrom,
+			document: result.document,
+		});
+	};
+}
+
+export function listDocumentBranches(prisma) {
+	return async (request, response) => {
+		const result = await branches.listBranches(
+			prisma,
+			request.user.id,
+			request.params.documentId,
+		);
+		response.json({ branches: result });
+	};
+}
+
+export function createDocumentBranch(prisma) {
+	return async (request, response) => {
+		const branch = await branches.createBranch(
+			prisma,
+			request.user.id,
+			request.params.documentId,
+			request.body,
+		);
+		response.status(201).json({ branch });
+	};
+}
+
+export function getDocumentBranch(prisma) {
+	return async (request, response) => {
+		const document = await branches.getBranchDraft(
+			prisma,
+			request.user.id,
+			request.params.documentId,
+			request.params.branchName,
+		);
+		response.json({ document });
+	};
+}
+
+export function updateDocumentBranch(prisma) {
+	return async (request, response) => {
+		const document = await branches.updateBranchDraft(
+			prisma,
+			request.user.id,
+			request.params.documentId,
+			request.params.branchName,
+			request.body,
+		);
+		response.json({ document });
+	};
+}
+
+export function previewDocumentMerge(prisma) {
+	return async (request, response) => {
+		const merge = await previewMerge(
+			prisma,
+			request.user.id,
+			request.params.documentId,
+			request.body,
+		);
+		response.json({ merge });
+	};
+}
+
+export function completeDocumentMerge(prisma) {
+	return async (request, response) => {
+		const result = await completeMerge(
+			prisma,
+			request.user.id,
+			request.user.name,
+			request.params.documentId,
+			request.body,
+		);
+		response.status(201).json(result);
 	};
 }
 

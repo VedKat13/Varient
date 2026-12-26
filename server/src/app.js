@@ -13,10 +13,16 @@ export function createApp({
 	databaseCheck = checkDatabase,
 } = {}) {
 	const app = express();
+	const standardJsonParser = express.json({ limit: '1mb' });
+	const mergeJsonParser = express.json({ limit: '8mb' });
 
 	app.disable('x-powered-by');
 	app.all('/api/auth/{*any}', toNodeHandler(auth));
-	app.use(express.json({ limit: '1mb' }));
+	app.use((request, response, next) => {
+		const isMergeSubmission = request.method === 'POST'
+			&& /^\/api\/v1\/documents\/[^/]+\/merges$/.test(request.path);
+		(isMergeSubmission ? mergeJsonParser : standardJsonParser)(request, response, next);
+	});
 
 	app.get('/api/health', (_request, response) => {
 		response.json({ status: 'ok' });

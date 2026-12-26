@@ -1,4 +1,5 @@
 import {
+	branchNotFoundError,
 	nameTakenError,
 	notFoundError,
 	validationError,
@@ -54,27 +55,56 @@ export async function updateDocument(prisma, ownerId, documentId, input) {
 	}
 	const expectedUpdatedAt = parseExpectedUpdatedAt(body.expectedUpdatedAt);
 
-	const document = await findOwnedDocument(prisma, ownerId, documentId, { id: true });
-	if (!document) throw notFoundError('Document');
-
 	const data = {};
 	if ('name' in body) data.name = validateName(body.name, 'Document name');
 	if ('content' in body) data.draftContent = validateContent(body.content);
 
 	try {
-		const updatedDocuments = await prisma.document.updateManyAndReturn({
-			where: { id: document.id, updatedAt: expectedUpdatedAt },
-			data: {
-				...data,
-				updatedAt: new Date(Math.max(Date.now(), expectedUpdatedAt.getTime() + 1)),
-			},
+		return await prisma.$transaction(async (transaction) => {
+			const document = await findOwnedDocument(transaction, ownerId, documentId);
+			if (!document) throw notFoundError('Document');
+			const updatedDocuments = await transaction.document.updateManyAndReturn({
+				where: { id: document.id, updatedAt: expectedUpdatedAt },
+				data: {
+					...data,
+					updatedAt: new Date(Math.max(Date.now(), expectedUpdatedAt.getTime() + 1)),
+				},
+			});
+			if (updatedDocuments.length !== 1) {
+				const latestDocument = await findOwnedDocument(transaction, ownerId, document.id);
+				if (!latestDocument) throw notFoundError('Document');
+				throw versionConflictError(toDocumentResponse(latestDocument));
+			}
+
+			if ('content' in body) {
+				const mainBranch = await transaction.branch.findFirst({
+					where: { documentId, name: 'main' },
+				});
+				if (!mainBranch) throw branchNotFoundError('main');
+				const updatedBranches = await transaction.branch.updateManyAndReturn({
+					where: { id: mainBranch.id, updatedAt: mainBranch.updatedAt },
+					data: {
+						draftContent: data.draftContent,
+						updatedAt: new Date(Math.max(Date.now(), mainBranch.updatedAt.getTime() + 1)),
+					},
+				});
+				if (updatedBranches.length !== 1) {
+					const latestBranch = await transaction.branch.findFirst({ where: { id: mainBranch.id } });
+					if (!latestBranch) throw branchNotFoundError('main');
+					throw versionConflictError({
+						id: document.id,
+						projectId: document.projectId,
+						name: updatedDocuments[0].name,
+						content: latestBranch.draftContent,
+						branchName: 'main',
+						updatedAt: latestBranch.updatedAt,
+						documentUpdatedAt: document.updatedAt,
+						headCommitId: latestBranch.headCommitId,
+					});
+				}
+			}
+			return updatedDocuments[0];
 		});
-		if (updatedDocuments.length !== 1) {
-			const latestDocument = await findOwnedDocument(prisma, ownerId, document.id);
-			if (!latestDocument) throw notFoundError('Document');
-			throw versionConflictError(toDocumentResponse(latestDocument));
-		}
-		return updatedDocuments[0];
 	} catch (error) {
 		if (error?.code === 'VERSION_CONFLICT' || error?.code === 'NOT_FOUND') throw error;
 		if (error?.code === 'P2002') throw nameTakenError('document');

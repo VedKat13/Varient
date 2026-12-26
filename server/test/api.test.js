@@ -9,6 +9,11 @@ const projectId = '8d735e72-743d-436d-af40-ae13a4c11111';
 const otherProjectId = 'c3d96e8f-909d-4c3a-a579-282450121111';
 const documentId = '827ed857-b51d-4881-89b2-0ae9ce911111';
 const otherDocumentId = '36cf6217-e3b7-4e31-bd18-60e8fd421111';
+const branchId = 'ba82df64-f0ee-40ce-9f2b-a62c1698ac82';
+const otherBranchId = '15107c72-42f3-4f98-b50c-bbeff5c3c4f1';
+const initialCommitId = '8f90385d-a8ea-4f5c-b9d1-80c948956f15';
+const earlierCommitId = '94d86668-a014-4936-b540-c7560ac20f30';
+const otherCommitId = '3214e945-8658-48dd-a563-77710186ae95';
 
 let server;
 let baseUrl;
@@ -178,11 +183,115 @@ test('POST /api/v1/documents/:documentId/commits snapshots and advances the main
 	assert.equal(commit.message, 'Save draft');
 	assert.equal(commit.authorId, userOne);
 	assert.equal(commit.authorName, 'Test Author');
-	assert.equal(commit.firstParentId, 'initial-commit');
+	assert.equal(commit.firstParentId, initialCommitId);
 	assert.equal(commit.secondParentId, null);
 	assert.equal(branch.name, 'main');
 	assert.equal(branch.headCommitId, commit.id);
 	assert.notEqual(document.updatedAt, expectedUpdatedAt);
+});
+
+test('GET commit history and snapshot endpoints expose only owned document commits', async () => {
+	let response = await request(`/api/v1/documents/${documentId}/commits`, { userId: userOne });
+	assert.equal(response.status, 200);
+	let { commits } = await response.json();
+	assert.deepEqual(commits.map(({ id }) => id), [initialCommitId, earlierCommitId]);
+	assert.equal(commits[0].message, 'Initial commit');
+	assert.equal(commits[0].authorName, 'Test Author');
+	assert.equal(typeof commits[0].hash, 'string');
+	assert.equal('content' in commits[0], false);
+
+	response = await request(`/api/v1/documents/${documentId}/commits/${earlierCommitId}`, {
+		userId: userOne,
+	});
+	assert.equal(response.status, 200);
+	assert.equal((await response.json()).commit.content, 'older content');
+
+	response = await request(`/api/v1/documents/${documentId}/commits/${otherCommitId}`, {
+		userId: userOne,
+	});
+	assert.equal(response.status, 404);
+
+	response = await request(`/api/v1/documents/${documentId}/commits`, { userId: userTwo });
+	assert.equal(response.status, 404);
+
+	response = await request(`/api/v1/documents/${documentId}/commits/${earlierCommitId}`, {
+		userId: userTwo,
+	});
+	assert.equal(response.status, 404);
+});
+
+test('GET compare endpoint compares owned document commits and validates ownership', async () => {
+	const query = new URLSearchParams({
+		fromCommitId: earlierCommitId,
+		toCommitId: initialCommitId,
+	});
+	let response = await request(`/api/v1/documents/${documentId}/compare?${query}`, { userId: userOne });
+	assert.equal(response.status, 200);
+	const { comparison } = await response.json();
+	assert.equal(comparison.from.id, earlierCommitId);
+	assert.equal(comparison.to.id, initialCommitId);
+	assert.equal(comparison.addedLines, 1);
+	assert.equal(comparison.removedLines, 1);
+	assert.deepEqual(
+		comparison.parts.filter(({ added, removed }) => added || removed)
+			.map(({ value, added, removed }) => ({ value, added, removed })),
+		[
+			{ value: 'older content', added: false, removed: true },
+			{ value: 'first draft', added: true, removed: false },
+		],
+	);
+
+	response = await request(`/api/v1/documents/${documentId}/compare?${new URLSearchParams({
+		fromCommitId: otherCommitId,
+		toCommitId: initialCommitId,
+	})}`, { userId: userOne });
+	assert.equal(response.status, 404);
+
+	response = await request(`/api/v1/documents/${documentId}/compare?${new URLSearchParams({
+		fromCommitId: earlierCommitId,
+	})}`, { userId: userOne });
+	assert.equal(response.status, 400);
+});
+
+test('POST restore creates a new commit from a previous snapshot', async () => {
+	const expectedUpdatedAt = store.documents.find(({ id }) => id === documentId).updatedAt.toISOString();
+	const response = await request(`/api/v1/documents/${documentId}/commits/${earlierCommitId}/restore`, {
+		method: 'POST',
+		userId: userOne,
+		body: { expectedUpdatedAt },
+	});
+
+	assert.equal(response.status, 201);
+	const { commit, branch, document, restoredFrom } = await response.json();
+	assert.notEqual(commit.id, earlierCommitId);
+	assert.equal(commit.content, 'older content');
+	assert.equal(commit.hash, '56dca43205cd394ca8418f4e32d196eddc1e7298f51911ebab688efb580d5230');
+	assert.equal(commit.message, 'Restore 56dca43205cd');
+	assert.equal(commit.firstParentId, initialCommitId);
+	assert.equal(restoredFrom, earlierCommitId);
+	assert.equal(branch.headCommitId, commit.id);
+	assert.equal(document.content, 'older content');
+	assert.equal(store.commits.find(({ id }) => id === earlierCommitId).content, 'older content');
+	assert.equal(store.commits.length, 4);
+});
+
+test('POST restore rejects stale drafts and snapshots from other users', async () => {
+	let response = await request(`/api/v1/documents/${documentId}/commits/${earlierCommitId}/restore`, {
+		method: 'POST',
+		userId: userOne,
+		body: { expectedUpdatedAt: '2025-01-01T00:00:00.000Z' },
+	});
+	assert.equal(response.status, 409);
+	assert.equal(store.commits.length, 3);
+	assert.equal(store.documents.find(({ id }) => id === documentId).draftContent, 'first draft');
+
+	response = await request(`/api/v1/documents/${documentId}/commits/${otherCommitId}/restore`, {
+		method: 'POST',
+		userId: userOne,
+		body: { expectedUpdatedAt: store.documents[0].updatedAt.toISOString() },
+	});
+	assert.equal(response.status, 404);
+	assert.equal(store.commits.length, 3);
 });
 
 test('DELETE /api/v1/projects/:projectId deletes owned project and cascades documents', async () => {
@@ -273,6 +382,7 @@ test('PATCH /api/v1/documents/:documentId updates owned documents only', async (
 	assert.equal(response.status, 200);
 	const { document: updated } = await response.json();
 	assert.equal(updated.content, 'approved');
+	assert.equal(store.branches.find(({ id }) => id === branchId).draftContent, 'approved');
 
 	response = await request(`/api/v1/documents/${documentId}`, {
 		method: 'PATCH',
@@ -306,6 +416,220 @@ test('DELETE /api/v1/documents/:documentId deletes owned documents only', async 
 	assert.equal(store.documents.some(({ id }) => id === documentId), false);
 });
 
+test('branch endpoints create branches from owned snapshots and enforce document ownership', async () => {
+	let response = await request(`/api/v1/documents/${documentId}/branches`, { userId: userOne });
+	assert.equal(response.status, 200);
+	assert.deepEqual((await response.json()).branches.map(({ name }) => name), ['main']);
+
+	response = await request(`/api/v1/documents/${documentId}/branches`, {
+		method: 'POST',
+		userId: userOne,
+		body: { name: 'feature', fromBranchName: 'main', fromCommitId: earlierCommitId },
+	});
+	assert.equal(response.status, 201);
+	const { branch } = await response.json();
+	assert.equal(branch.name, 'feature');
+	assert.equal(branch.headCommitId, earlierCommitId);
+	assert.equal(branch.headCommit.id, earlierCommitId);
+	assert.equal(branch.createdFromCommitId, earlierCommitId);
+	assert.equal(branch.createdFromCommit.branch.name, 'main');
+	assert.equal(branch.createdFromBranch.name, 'main');
+	assert.equal(branch.headCommit.content, 'older content');
+	assert.equal(store.commits.length, 3);
+
+	response = await request(`/api/v1/documents/${documentId}/branches`, {
+		method: 'POST',
+		userId: userOne,
+		body: { name: 'wrong-source-commit', fromBranchName: 'feature', fromCommitId: initialCommitId },
+	});
+	assert.equal(response.status, 404);
+
+	response = await request(`/api/v1/documents/${documentId}/branches`, {
+		method: 'POST',
+		userId: userOne,
+		body: { name: 'nested-from-inherited', fromBranchName: 'feature', fromCommitId: earlierCommitId },
+	});
+	assert.equal(response.status, 201);
+	const { branch: inheritedFork } = await response.json();
+	assert.equal(inheritedFork.headCommitId, earlierCommitId);
+	assert.equal(inheritedFork.createdFromBranch.name, 'feature');
+	assert.equal(inheritedFork.createdFromCommit.branch.name, 'main');
+
+	response = await request(`/api/v1/documents/${documentId}/branches`, {
+		method: 'POST',
+		userId: userOne,
+		body: { name: 'legacy-request', fromCommitId: initialCommitId },
+	});
+	assert.equal(response.status, 201);
+	assert.equal((await response.json()).branch.headCommitId, initialCommitId);
+
+	response = await request(`/api/v1/documents/${documentId}/branches/feature`, { userId: userOne });
+	assert.equal(response.status, 200);
+	assert.equal((await response.json()).document.content, 'older content');
+
+	response = await request(`/api/v1/documents/${documentId}/branches`, {
+		method: 'POST',
+		userId: userOne,
+		body: { name: 'foreign-source', fromBranchName: 'main', fromCommitId: otherCommitId },
+	});
+	assert.equal(response.status, 404);
+
+	response = await request(`/api/v1/documents/${documentId}/branches`, {
+		method: 'POST',
+		userId: userOne,
+		body: { name: 'missing-source', fromBranchName: 'missing', fromCommitId: initialCommitId },
+	});
+	assert.equal(response.status, 404);
+
+	response = await request(`/api/v1/documents/${otherDocumentId}/branches`, { userId: userOne });
+	assert.equal(response.status, 404);
+	response = await request(`/api/v1/documents/${documentId}/branches`, { userId: userTwo });
+	assert.equal(response.status, 404);
+});
+
+test('branch drafts and commits advance only the selected branch head', async () => {
+	const creation = await request(`/api/v1/documents/${documentId}/branches`, {
+		method: 'POST',
+		userId: userOne,
+		body: { name: 'feature', fromBranchName: 'main', fromCommitId: initialCommitId },
+	});
+	assert.equal(creation.status, 201);
+	const { branch: forkBranch } = await creation.json();
+
+	const initialBranchDraft = await request(`/api/v1/documents/${documentId}/branches/feature`, { userId: userOne });
+	const { document: originalDraft } = await initialBranchDraft.json();
+	const savedDraft = await request(`/api/v1/documents/${documentId}/branches/feature`, {
+		method: 'PATCH',
+		userId: userOne,
+		body: { content: 'feature-only draft', expectedUpdatedAt: originalDraft.updatedAt },
+	});
+	assert.equal(savedDraft.status, 200);
+	const { document: featureDraft } = await savedDraft.json();
+	assert.equal(featureDraft.content, 'feature-only draft');
+	assert.equal(store.branches.find(({ name }) => name === 'main').draftContent, 'first draft');
+
+	const committed = await request(`/api/v1/documents/${documentId}/commits`, {
+		method: 'POST',
+		userId: userOne,
+		body: {
+			message: 'Feature work',
+			expectedUpdatedAt: featureDraft.updatedAt,
+			branchName: 'feature',
+		},
+	});
+	assert.equal(committed.status, 201);
+	const { commit } = await committed.json();
+	assert.equal(commit.firstParentId, forkBranch.headCommitId);
+	assert.equal(store.branches.find(({ name }) => name === 'feature').headCommitId, commit.id);
+	assert.equal(store.branches.find(({ name }) => name === 'main').headCommitId, initialCommitId);
+	assert.equal(store.documents.find(({ id }) => id === documentId).draftContent, 'first draft');
+});
+
+test('branching from a branch commit keeps that commit as head and comparisons cross branches', async () => {
+	const featureCreation = await request(`/api/v1/documents/${documentId}/branches`, {
+		method: 'POST',
+		userId: userOne,
+		body: { name: 'feature', fromBranchName: 'main', fromCommitId: earlierCommitId },
+	});
+	assert.equal(featureCreation.status, 201);
+	const { branch: feature } = await featureCreation.json();
+
+	const featureDraft = await request(`/api/v1/documents/${documentId}/branches/feature`, { userId: userOne });
+	const { document: draft } = await featureDraft.json();
+	const savedDraft = await request(`/api/v1/documents/${documentId}/branches/feature`, {
+		method: 'PATCH',
+		userId: userOne,
+		body: { content: 'feature commit', expectedUpdatedAt: draft.updatedAt },
+	});
+	const { document: saved } = await savedDraft.json();
+	const featureCommitResponse = await request(`/api/v1/documents/${documentId}/commits`, {
+		method: 'POST',
+		userId: userOne,
+		body: { message: 'Feature commit', expectedUpdatedAt: saved.updatedAt, branchName: 'feature' },
+	});
+	assert.equal(featureCommitResponse.status, 201);
+	const { commit: featureCommit } = await featureCommitResponse.json();
+	assert.equal(featureCommit.firstParentId, earlierCommitId);
+
+	const nestedCreation = await request(`/api/v1/documents/${documentId}/branches`, {
+		method: 'POST',
+		userId: userOne,
+		body: { name: 'nested', fromBranchName: 'feature', fromCommitId: featureCommit.id },
+	});
+	assert.equal(nestedCreation.status, 201);
+	const { branch: nested } = await nestedCreation.json();
+	assert.equal(nested.headCommitId, featureCommit.id);
+	assert.equal(nested.createdFromCommitId, featureCommit.id);
+	assert.equal(nested.createdFromCommit.branch.name, 'feature');
+	assert.equal(feature.headCommitId, earlierCommitId);
+
+	const compare = await request(`/api/v1/documents/${documentId}/compare?${new URLSearchParams({
+		fromCommitId: initialCommitId,
+		toCommitId: featureCommit.id,
+	})}`, { userId: userOne });
+	assert.equal(compare.status, 200);
+	const { comparison } = await compare.json();
+	assert.equal(comparison.from.branchName, 'main');
+	assert.equal(comparison.to.branchName, 'feature');
+	assert.equal(comparison.addedLines, 1);
+	assert.equal(comparison.removedLines, 1);
+});
+
+test('merge preview and completion endpoints require owned branches and reject an already-merged source', async () => {
+	const creation = await request(`/api/v1/documents/${documentId}/branches`, {
+		method: 'POST',
+		userId: userOne,
+		body: { name: 'feature', fromBranchName: 'main', fromCommitId: initialCommitId },
+	});
+	assert.equal(creation.status, 201);
+
+	const body = { sourceBranchName: 'feature', targetBranchName: 'main' };
+	const previewResponse = await request(`/api/v1/documents/${documentId}/merge-preview`, {
+		method: 'POST',
+		userId: userOne,
+		body,
+	});
+	assert.equal(previewResponse.status, 200);
+	const { merge } = await previewResponse.json();
+	assert.equal(merge.status, 'UP_TO_DATE');
+
+	const unauthorized = await request(`/api/v1/documents/${documentId}/merge-preview`, {
+		method: 'POST',
+		userId: userTwo,
+		body,
+	});
+	assert.equal(unauthorized.status, 404);
+
+	const completion = await request(`/api/v1/documents/${documentId}/merges`, {
+		method: 'POST',
+		userId: userOne,
+		body: {
+			...body,
+			expectedSourceHeadId: merge.source.headCommitId,
+			expectedTargetHeadId: merge.target.headCommitId,
+			expectedTargetUpdatedAt: merge.target.updatedAt,
+			content: 'first draft',
+		},
+	});
+	assert.equal(completion.status, 409);
+	assert.equal((await completion.json()).error.code, 'MERGE_ALREADY_UP_TO_DATE');
+	assert.equal(store.commits.length, 3);
+});
+
+test('merge submissions can transport supported content with JSON-escaped control characters', async () => {
+	const response = await request(`/api/v1/documents/${documentId}/merges`, {
+		method: 'POST',
+		userId: userOne,
+		body: {
+			sourceBranchName: 'main',
+			targetBranchName: 'main',
+			content: '\0'.repeat(180_000),
+		},
+	});
+	assert.equal(response.status, 400);
+	assert.equal((await response.json()).error.code, 'VALIDATION_ERROR');
+});
+
 test('project and document endpoints require authentication and validate UUIDs', async () => {
 	const paths = [
 		['GET', '/api/v1/projects'],
@@ -319,6 +643,16 @@ test('project and document endpoints require authentication and validate UUIDs',
 		['PATCH', `/api/v1/documents/${documentId}`],
 		['DELETE', `/api/v1/documents/${documentId}`],
 		['POST', `/api/v1/documents/${documentId}/commits`],
+		['GET', `/api/v1/documents/${documentId}/commits`],
+		['GET', `/api/v1/documents/${documentId}/branches`],
+		['POST', `/api/v1/documents/${documentId}/branches`],
+		['GET', `/api/v1/documents/${documentId}/branches/main`],
+		['PATCH', `/api/v1/documents/${documentId}/branches/main`],
+		['POST', `/api/v1/documents/${documentId}/merge-preview`],
+		['POST', `/api/v1/documents/${documentId}/merges`],
+		['GET', `/api/v1/documents/${documentId}/commits/${earlierCommitId}`],
+		['POST', `/api/v1/documents/${documentId}/commits/${earlierCommitId}/restore`],
+		['GET', `/api/v1/documents/${documentId}/compare?fromCommitId=${earlierCommitId}&toCommitId=${initialCommitId}`],
 	];
 	for (const [method, path] of paths) {
 		const response = await request(path, { method });
@@ -364,6 +698,10 @@ function createMemoryPrisma() {
 	const prisma = {
 		async $transaction(callback) {
 			return callback(prisma);
+		},
+		async $queryRaw(_query, ...ids) {
+			return branches.filter((branch) => ids.includes(branch.id))
+				.map(({ id, headCommitId }) => ({ id, headCommitId }));
 		},
 		project: {
 			async findMany({ where }) {
@@ -418,7 +756,8 @@ function createMemoryPrisma() {
 			},
 			async updateManyAndReturn({ where, data }) {
 				const document = documents.find((entry) => entry.id === where.id);
-				if (!document || document.updatedAt.getTime() !== where.updatedAt.getTime()) {
+				if (!document || (where.updatedAt
+					&& document.updatedAt.getTime() !== where.updatedAt.getTime())) {
 					return [];
 				}
 				Object.assign(document, data, {
@@ -432,8 +771,50 @@ function createMemoryPrisma() {
 			},
 		},
 		branch: {
+			async findMany({ where }) {
+				return branches
+					.filter((branch) => branch.documentId === where.documentId)
+					.map((branch) => ({
+						...branch,
+						headCommit: relationCommit(branch.headCommitId),
+						createdFromCommit: relationCommit(branch.createdFromCommitId),
+						createdFromBranch: branches.find(({ id }) => id === branch.createdFromBranchId) ?? null,
+					}));
+			},
 			async findFirst({ where }) {
-				return branches.find((branch) => branch.documentId === where.documentId && branch.name === where.name) ?? null;
+				return branches.find((branch) => (!where.id || branch.id === where.id)
+					&& (!where.documentId || branch.documentId === where.documentId)
+					&& (!where.name || branch.name === where.name)) ?? null;
+			},
+			async create({ data }) {
+				if (branches.some((branch) => branch.documentId === data.documentId && branch.name === data.name)) {
+					throw Object.assign(new Error('Unique constraint failed'), { code: 'P2002' });
+				}
+				const branch = {
+					id: `00000000-0000-4000-8000-${String(branches.length + 1).padStart(12, '0')}`,
+					updatedAt: new Date('2026-03-01T00:00:00.000Z'),
+					...data,
+				};
+				branches.push(branch);
+				return {
+					...branch,
+					headCommit: relationCommit(branch.headCommitId),
+					createdFromCommit: relationCommit(branch.createdFromCommitId),
+					createdFromBranch: branches.find(({ id }) => id === branch.createdFromBranchId) ?? null,
+				};
+			},
+			async update({ where, data }) {
+				const branch = branches.find((entry) => entry.id === where.id);
+				if (!branch) return null;
+				Object.assign(branch, data);
+				return branch;
+			},
+			async updateManyAndReturn({ where, data }) {
+				const branch = branches.find((entry) => entry.id === where.id
+					&& entry.updatedAt.getTime() === where.updatedAt.getTime());
+				if (!branch) return [];
+				Object.assign(branch, data);
+				return [branch];
 			},
 			async updateMany({ where, data }) {
 				const branch = branches.find((entry) => entry.id === where.id && entry.headCommitId === where.headCommitId);
@@ -443,13 +824,40 @@ function createMemoryPrisma() {
 			},
 		},
 		commit: {
+			async findMany({ where }) {
+				return commits
+					.filter((commit) => where.branchId.in.includes(commit.branchId))
+					.sort((left, right) => right.createdAt - left.createdAt)
+					.map((commit) => ({
+						...commit,
+						branch: { name: branches.find(({ id }) => id === commit.branchId).name },
+					}));
+			},
+			async findFirst({ where }) {
+				const commit = commits.find((entry) => entry.id === where.id);
+				const branch = branches.find((entry) => entry.id === commit?.branchId);
+				if (!commit
+					|| branch?.documentId !== where.branch.is.documentId
+					|| (where.branch.is.name && branch.name !== where.branch.is.name)) return null;
+				return { ...commit, branch: { id: branch.id, name: branch.name } };
+			},
 			async create({ data }) {
-				const commit = { id: `commit-${commits.length}`, createdAt: new Date(), ...data };
+				const commit = {
+					id: `00000000-0000-4000-8000-${String(commits.length + 1).padStart(12, '0')}`,
+					createdAt: new Date(),
+					...data,
+				};
 				commits.push(commit);
 				return commit;
 			},
 		},
 	};
+	function relationCommit(commitId) {
+		const commit = commits.find((entry) => entry.id === commitId);
+		if (!commit) return null;
+		const branch = branches.find(({ id }) => id === commit.branchId);
+		return { ...commit, branch: { id: branch.id, name: branch.name } };
+	}
 
 	const reset = () => {
 		const updatedAt = new Date('2026-01-01T00:00:00.000Z');
@@ -460,11 +868,45 @@ function createMemoryPrisma() {
 			{ id: documentId, projectId, name: 'Design', draftContent: 'first draft', updatedAt },
 			{ id: otherDocumentId, projectId: otherProjectId, name: 'Private', draftContent: 'secret', updatedAt });
 		branches.splice(0, branches.length,
-			{ id: 'branch-main', documentId, name: 'main', headCommitId: 'initial-commit' },
-			{ id: 'branch-other-main', documentId: otherDocumentId, name: 'main', headCommitId: 'other-initial-commit' });
+			{ id: branchId, documentId, name: 'main', draftContent: 'first draft', updatedAt, headCommitId: initialCommitId },
+			{ id: otherBranchId, documentId: otherDocumentId, name: 'main', draftContent: 'secret', updatedAt, headCommitId: otherCommitId });
 		commits.splice(0, commits.length,
-			{ id: 'initial-commit', branchId: 'branch-main', content: 'first draft' },
-			{ id: 'other-initial-commit', branchId: 'branch-other-main', content: 'secret' });
+			{
+				id: initialCommitId,
+				branchId,
+				content: 'first draft',
+				hash: 'b500263e8e0ccbe3979fa5b5d093ace4bfcb7c55fbd5d50cfd6d32726830efaf',
+				message: 'Initial commit',
+				authorId: userOne,
+				authorName: 'Test Author',
+				firstParentId: earlierCommitId,
+				secondParentId: null,
+				createdAt: new Date('2026-02-01T00:00:00.000Z'),
+			},
+			{
+				id: earlierCommitId,
+				branchId,
+				content: 'older content',
+				hash: '56dca43205cd394ca8418f4e32d196eddc1e7298f51911ebab688efb580d5230',
+				message: 'Older state',
+				authorId: userOne,
+				authorName: 'Test Author',
+				firstParentId: null,
+				secondParentId: null,
+				createdAt: new Date('2026-01-01T00:00:00.000Z'),
+			},
+			{
+				id: otherCommitId,
+				branchId: otherBranchId,
+				content: 'secret',
+				hash: 'secret-hash',
+				message: 'Private commit',
+				authorId: userTwo,
+				authorName: 'Other Author',
+				firstParentId: null,
+				secondParentId: null,
+				createdAt: new Date('2026-01-01T00:00:00.000Z'),
+			});
 	};
 	reset();
 

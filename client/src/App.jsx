@@ -7,6 +7,7 @@ import {
 	Routes,
 	useNavigate,
 	useParams,
+	useSearchParams,
 } from 'react-router-dom';
 import { authClient } from './lib/auth-client.js';
 import './styles.css';
@@ -43,8 +44,8 @@ async function apiRequest(path, { method = 'GET', body } = {}) {
 	return result;
 }
 
-function draftKey(userId, documentId) {
-	return `varient:draft:${userId}:${documentId}`;
+function draftKey(userId, documentId, branchName = 'main') {
+	return `varient:draft:${userId}:${documentId}:${branchName}`;
 }
 
 function readLocalDraft(key) {
@@ -245,11 +246,10 @@ function ProjectsPage() {
 						<ul className="card-list">
 							{projects.map((project) => (
 								<li className="list-card" key={project.id}>
-									<Link to={`/projects/${project.id}`}>
+									<Link className="list-card-link" to={`/projects/${project.id}`}>
 										<strong>{project.name}</strong>
 										{project.description && <span className="muted">{project.description}</span>}
 									</Link>
-									<Link className="button-secondary" to={`/projects/${project.id}`}>Open</Link>
 								</li>
 							))}
 						</ul>
@@ -262,12 +262,14 @@ function ProjectsPage() {
 
 function ProjectPage() {
 	const { projectId } = useParams();
+	const navigate = useNavigate();
 	const [project, setProject] = useState(null);
 	const [documents, setDocuments] = useState([]);
 	const [name, setName] = useState('');
 	const [error, setError] = useState('');
 	const [loading, setLoading] = useState(true);
 	const [creating, setCreating] = useState(false);
+	const [deletingProject, setDeletingProject] = useState(false);
 
 	useEffect(() => {
 		let active = true;
@@ -309,6 +311,19 @@ function ProjectPage() {
 		}
 	}
 
+	async function deleteProject() {
+		if (!window.confirm(`Delete “${project?.name}” and all of its documents? This cannot be undone.`)) return;
+		setDeletingProject(true);
+		setError('');
+		try {
+			await apiRequest(`/api/v1/projects/${projectId}`, { method: 'DELETE' });
+			navigate('/projects', { replace: true });
+		} catch (deleteError) {
+			setError(deleteError.message);
+			setDeletingProject(false);
+		}
+	}
+
 	return (
 		<div className="page-shell">
 			<AppHeader title={project?.name || 'Project'} backTo="/projects" backLabel="All projects" />
@@ -317,7 +332,17 @@ function ProjectPage() {
 					<p className="error" role="alert">{error}</p>
 				) : (
 					<>
-						{project?.description && <p className="project-description">{project.description}</p>}
+						<div className="project-overview">
+							{project?.description && <p className="project-description">{project.description}</p>}
+							<button
+								className="button-danger"
+								type="button"
+								onClick={() => void deleteProject()}
+								disabled={deletingProject}
+							>
+								{deletingProject ? 'Deleting project…' : 'Delete project'}
+							</button>
+						</div>
 						<section className="panel">
 							<h2>New document</h2>
 							<form className="inline-form" onSubmit={createDocument}>
@@ -337,11 +362,10 @@ function ProjectPage() {
 								<ul className="card-list">
 									{documents.map((document) => (
 										<li className="list-card" key={document.id}>
-											<Link to={`/projects/${projectId}/documents/${document.id}`}>
+											<Link className="list-card-link" to={`/projects/${projectId}/documents/${document.id}`}>
 												<strong>{document.name}</strong>
 												<span className="muted">{new Date(document.updatedAt).toLocaleString()}</span>
 											</Link>
-											<Link className="button-secondary" to={`/projects/${projectId}/documents/${document.id}`}>Open</Link>
 										</li>
 									))}
 								</ul>
@@ -357,9 +381,12 @@ function ProjectPage() {
 function DocumentPage() {
 	const { projectId, documentId } = useParams();
 	const navigate = useNavigate();
+	const [searchParams, setSearchParams] = useSearchParams();
 	const { data: session } = authClient.useSession();
 	const userId = session?.user?.id;
 	const [document, setDocument] = useState(null);
+	const [branches, setBranches] = useState([]);
+	const [branchName, setBranchName] = useState(() => searchParams.get('branch') || 'main');
 	const [name, setName] = useState('');
 	const [content, setContent] = useState('');
 	const [savedSnapshot, setSavedSnapshot] = useState(null);
@@ -370,12 +397,36 @@ function DocumentPage() {
 	const [saveState, setSaveState] = useState('loading');
 	const [saveAttempt, setSaveAttempt] = useState(0);
 	const [deleting, setDeleting] = useState(false);
+	const [commitMessage, setCommitMessage] = useState('');
+	const [committing, setCommitting] = useState(false);
+	const [commits, setCommits] = useState([]);
+	const [historyLoading, setHistoryLoading] = useState(true);
+	const [historyError, setHistoryError] = useState('');
+	const [selectedCommit, setSelectedCommit] = useState(null);
+	const [snapshotLoading, setSnapshotLoading] = useState(false);
+	const [restoringCommitId, setRestoringCommitId] = useState(null);
+	const [fromCommitId, setFromCommitId] = useState('');
+	const [toCommitId, setToCommitId] = useState('');
+	const [comparison, setComparison] = useState(null);
+	const [comparisonLoading, setComparisonLoading] = useState(false);
+	const editorLocked = committing || restoringCommitId !== null;
 	const dirty = savedSnapshot !== null && (name !== savedSnapshot.name || content !== savedSnapshot.content);
 	const latestDraft = useRef({ name: '', content: '' });
 	const version = useRef(null);
+	const documentVersion = useRef(null);
 	const saving = useRef(false);
-	const activeDocumentId = useRef(`${userId}:${documentId}`);
-	activeDocumentId.current = `${userId}:${documentId}`;
+	const activeDocumentId = useRef(`${userId}:${documentId}:${branchName}`);
+	activeDocumentId.current = `${userId}:${documentId}:${branchName}`;
+
+	useEffect(() => {
+		setBranchName(searchParams.get('branch') || 'main');
+	}, [documentId]);
+
+	useEffect(() => {
+		if (searchParams.get('branch') !== branchName) {
+			setSearchParams(branchName === 'main' ? {} : { branch: branchName }, { replace: true });
+		}
+	}, [branchName, searchParams, setSearchParams]);
 
 	useEffect(() => {
 		let active = true;
@@ -384,23 +435,31 @@ function DocumentPage() {
 		setSavedSnapshot(null);
 		setConflict(null);
 		setError('');
+		setSelectedCommit(null);
 		setStorageWarning('');
 		setSaveState('loading');
 		if (!userId) return () => { active = false; };
 
-		apiRequest(`/api/v1/documents/${documentId}`)
-			.then(({ document: result }) => {
+		Promise.all([
+			apiRequest(`/api/v1/documents/${documentId}`),
+			apiRequest(`/api/v1/documents/${documentId}/branches/${encodeURIComponent(branchName)}`),
+			apiRequest(`/api/v1/documents/${documentId}/branches`),
+		])
+			.then(([{ document: baseDocument }, { document: branchDraft }, { branches: branchList }]) => {
 				if (!active) return;
 				let draft = null;
 				try {
-					draft = readLocalDraft(draftKey(userId, documentId));
+					draft = readLocalDraft(draftKey(userId, documentId, branchName));
 				} catch {
 					setStorageWarning('A local recovery draft could not be read. The saved server version is shown.');
 				}
 
+				const result = { ...baseDocument, content: branchDraft.content, updatedAt: branchDraft.updatedAt, branchName };
 				setDocument(result);
+				setBranches(branchList);
 				setSavedSnapshot({ name: result.name, content: result.content });
 				version.current = result.updatedAt;
+				documentVersion.current = baseDocument.updatedAt;
 
 				if (draft && typeof draft.name === 'string' && typeof draft.content === 'string') {
 					latestDraft.current = { name: draft.name, content: draft.content };
@@ -409,7 +468,7 @@ function DocumentPage() {
 					const differsFromServer = draft.name !== result.name || draft.content !== result.content;
 					if (!differsFromServer) {
 						try {
-							clearLocalDraft(draftKey(userId, documentId));
+							clearLocalDraft(draftKey(userId, documentId, branchName));
 						} catch {
 							setStorageWarning('The saved local recovery draft could not be cleared.');
 						}
@@ -436,7 +495,79 @@ function DocumentPage() {
 				if (active) setLoading(false);
 			});
 		return () => { active = false; };
-	}, [documentId, userId]);
+	}, [documentId, userId, branchName]);
+
+	useEffect(() => {
+		let active = true;
+		setHistoryLoading(true);
+		setHistoryError('');
+		apiRequest(`/api/v1/documents/${documentId}/commits`)
+			.then(({ commits: result }) => {
+				if (active) setCommits(result.filter((commit) => commit.branchName === branchName));
+			})
+			.catch((loadError) => {
+				if (active) setHistoryError(loadError.message);
+			})
+			.finally(() => {
+				if (active) setHistoryLoading(false);
+			});
+		return () => { active = false; };
+	}, [documentId, branchName]);
+
+	useEffect(() => {
+		if (commits.length === 0) {
+			setFromCommitId('');
+			setToCommitId('');
+			return;
+		}
+		setFromCommitId((current) => commits.some(({ id }) => id === current)
+			? current
+			: (commits[1] ?? commits[0]).id);
+		setToCommitId((current) => commits.some(({ id }) => id === current) ? current : commits[0].id);
+		setComparison(null);
+	}, [commits]);
+
+	async function refreshHistory() {
+		setHistoryError('');
+		try {
+			const { commits: result } = await apiRequest(`/api/v1/documents/${documentId}/commits`);
+			setCommits(result.filter((commit) => commit.branchName === branchName));
+		} catch (loadError) {
+			setHistoryError(loadError.message);
+		}
+	}
+
+	async function inspectCommit(commitId) {
+		setSelectedCommit(null);
+		setSnapshotLoading(true);
+		setHistoryError('');
+		try {
+			const { commit } = await apiRequest(`/api/v1/documents/${documentId}/commits/${commitId}`);
+			setSelectedCommit(commit);
+		} catch (loadError) {
+			setHistoryError(loadError.message);
+		} finally {
+			setSnapshotLoading(false);
+		}
+	}
+
+	async function compareSelectedCommits() {
+		if (!fromCommitId || !toCommitId) return;
+		setComparisonLoading(true);
+		setHistoryError('');
+		setComparison(null);
+		try {
+			const query = new URLSearchParams({ fromCommitId, toCommitId });
+			const { comparison: result } = await apiRequest(
+				`/api/v1/documents/${documentId}/compare?${query}`,
+			);
+			setComparison(result);
+		} catch (compareError) {
+			setHistoryError(compareError.message);
+		} finally {
+			setComparisonLoading(false);
+		}
+	}
 
 	function changeDraft(changes) {
 		const nextDraft = { ...latestDraft.current, ...changes };
@@ -445,7 +576,7 @@ function DocumentPage() {
 		if (changes.content !== undefined) setContent(changes.content);
 		setError('');
 		try {
-			writeLocalDraft(draftKey(userId, documentId), {
+			writeLocalDraft(draftKey(userId, documentId, branchName), {
 				...nextDraft,
 				expectedUpdatedAt: version.current,
 			});
@@ -458,17 +589,34 @@ function DocumentPage() {
 
 	async function saveDocument(draft = latestDraft.current, expectedUpdatedAt = version.current) {
 		if (saving.current || !expectedUpdatedAt || !userId) return;
-		const target = `${userId}:${documentId}`;
+		const target = `${userId}:${documentId}:${branchName}`;
 		saving.current = true;
 		setSaveState('saving');
 		setError('');
 		let didSave = false;
 		try {
-			const { document: updated } = await apiRequest(`/api/v1/documents/${documentId}`, {
-				method: 'PATCH',
-				body: { ...draft, expectedUpdatedAt },
-			});
+			let updatedName = document?.name;
+			if (draft.name !== updatedName) {
+				const { document: renamed } = await apiRequest(`/api/v1/documents/${documentId}`, {
+					method: 'PATCH',
+					body: { name: draft.name, expectedUpdatedAt: documentVersion.current },
+				});
+				documentVersion.current = renamed.updatedAt;
+				updatedName = renamed.name;
+			}
+			const { document: branchUpdated } = await apiRequest(
+				`/api/v1/documents/${documentId}/branches/${encodeURIComponent(branchName)}`,
+				{ method: 'PATCH', body: { content: draft.content, expectedUpdatedAt } },
+			);
+			const updated = {
+				...document,
+				name: updatedName,
+				content: branchUpdated.content,
+				updatedAt: branchUpdated.updatedAt,
+				branchName,
+			};
 			if (activeDocumentId.current !== target) return;
+			documentVersion.current = branchUpdated.documentUpdatedAt;
 			didSave = true;
 			version.current = updated.updatedAt;
 			setDocument(updated);
@@ -478,14 +626,14 @@ function DocumentPage() {
 
 			if (latestDraft.current.name === draft.name && latestDraft.current.content === draft.content) {
 				try {
-					clearLocalDraft(draftKey(userId, documentId));
+					clearLocalDraft(draftKey(userId, documentId, branchName));
 					setStorageWarning('');
 				} catch {
 					setStorageWarning('Your document is saved, but its local recovery copy could not be cleared.');
 				}
 			} else {
 				try {
-					writeLocalDraft(draftKey(userId, documentId), {
+					writeLocalDraft(draftKey(userId, documentId, branchName), {
 						...latestDraft.current,
 						expectedUpdatedAt: updated.updatedAt,
 					});
@@ -518,36 +666,145 @@ function DocumentPage() {
 			void saveDocument({ name, content }, version.current);
 		}, 800);
 		return () => window.clearTimeout(timer);
-	}, [name, content, dirty, loading, document, conflict, saveAttempt]);
+	}, [name, content, dirty, loading, document, conflict, saveAttempt, branchName]);
 
-	function useServerVersion() {
+	async function commitDraft(event) {
+		event.preventDefault();
+		if (dirty || saveState !== 'saved' || !version.current) {
+			setError('Wait for the draft to finish saving before creating a commit.');
+			return;
+		}
+		setCommitting(true);
+		setError('');
+		try {
+			const { document: updated, branch } = await apiRequest(`/api/v1/documents/${documentId}/commits`, {
+				method: 'POST',
+				body: {
+					message: commitMessage,
+					expectedUpdatedAt: version.current,
+					branchName,
+				},
+			});
+			version.current = updated.updatedAt;
+			documentVersion.current = updated.documentUpdatedAt ?? documentVersion.current;
+			setDocument(updated);
+			setBranches((current) => current.map((entry) => entry.name === branchName
+				? { ...entry, headCommitId: branch.headCommitId }
+				: entry));
+			setSavedSnapshot({ name: updated.name, content: updated.content });
+			latestDraft.current = { name: updated.name, content: updated.content };
+			setCommitMessage('');
+			setSaveState('saved');
+			try {
+				clearLocalDraft(draftKey(userId, documentId, branchName));
+			} catch {
+				setStorageWarning('Commit created, but the local recovery copy could not be cleared.');
+			}
+			await refreshHistory();
+		} catch (commitError) {
+			setError(commitError.message);
+			if (commitError.status === 409) setSaveState('conflict');
+		} finally {
+			setCommitting(false);
+		}
+	}
+
+	async function restoreSnapshot(commit) {
+		if (dirty || saveState !== 'saved' || conflict) {
+			setHistoryError('Save or resolve your current draft before restoring a snapshot.');
+			return;
+		}
+		if (!window.confirm(`Restore snapshot ${commit.hash.slice(0, 12)}? This creates a new commit and keeps the existing history.`)) {
+			return;
+		}
+		setRestoringCommitId(commit.id);
+		setHistoryError('');
+		try {
+			const { document: restored, branch } = await apiRequest(
+				`/api/v1/documents/${documentId}/commits/${commit.id}/restore`,
+				{
+					method: 'POST',
+					body: { expectedUpdatedAt: version.current, branchName },
+				},
+			);
+			version.current = restored.updatedAt;
+			documentVersion.current = restored.documentUpdatedAt ?? documentVersion.current;
+			setBranches((current) => current.map((entry) => entry.name === branchName
+				? { ...entry, headCommitId: branch.headCommitId }
+				: entry));
+			const restoredDraft = { name: restored.name, content: restored.content };
+			latestDraft.current = restoredDraft;
+			setDocument(restored);
+			setName(restored.name);
+			setContent(restored.content);
+			setSavedSnapshot(restoredDraft);
+			setConflict(null);
+			setError('');
+			setSaveState('saved');
+			setSelectedCommit(null);
+			try {
+				clearLocalDraft(draftKey(userId, documentId, branchName));
+				setStorageWarning('');
+			} catch {
+				setStorageWarning('Snapshot restored, but the local recovery copy could not be cleared.');
+			}
+			await refreshHistory();
+		} catch (restoreError) {
+			setHistoryError(restoreError.message);
+			if (restoreError.status === 409) setSaveState('conflict');
+		} finally {
+			setRestoringCommitId(null);
+		}
+	}
+
+	async function useServerVersion() {
 		const latest = conflict?.latestDocument;
 		if (!latest) return;
-		version.current = latest.updatedAt;
-		const nextDraft = { name: latest.name, content: latest.content };
+		let branchLatest = latest;
+		try {
+			const result = await apiRequest(
+				`/api/v1/documents/${documentId}/branches/${encodeURIComponent(branchName)}`,
+			);
+			branchLatest = result.document;
+		} catch (loadError) {
+			setError(loadError.message);
+			return;
+		}
+		documentVersion.current = branchLatest.documentUpdatedAt ?? latest.updatedAt ?? documentVersion.current;
+		version.current = branchLatest.updatedAt;
+		const nextDraft = { name: latest.name, content: branchLatest.content };
 		latestDraft.current = nextDraft;
-		setDocument(latest);
-		setName(latest.name);
-		setContent(latest.content);
+		setDocument({ ...document, ...latest, content: branchLatest.content, updatedAt: branchLatest.updatedAt, branchName });
+		setName(nextDraft.name);
+		setContent(nextDraft.content);
 		setSavedSnapshot(nextDraft);
 		setConflict(null);
 		setError('');
 		setSaveState('saved');
 		try {
-			clearLocalDraft(draftKey(userId, documentId));
+			clearLocalDraft(draftKey(userId, documentId, branchName));
 			setStorageWarning('');
 		} catch {
 			setStorageWarning('The local recovery draft could not be cleared.');
 		}
 	}
 
-	function overwriteWithDraft() {
+	async function overwriteWithDraft() {
 		const latest = conflict?.latestDocument;
 		if (!latest) return;
-		version.current = latest.updatedAt;
+		try {
+			const { document: latestBranch } = await apiRequest(
+				`/api/v1/documents/${documentId}/branches/${encodeURIComponent(branchName)}`,
+			);
+			version.current = latestBranch.updatedAt;
+			documentVersion.current = latestBranch.documentUpdatedAt;
+		} catch (loadError) {
+			setError(loadError.message);
+			return;
+		}
 		setConflict(null);
 		setError('');
-		void saveDocument(latestDraft.current, latest.updatedAt);
+		void saveDocument(latestDraft.current, version.current);
 	}
 
 	async function deleteDocument() {
@@ -570,45 +827,702 @@ function DocumentPage() {
 				{loading ? <p className="muted">Loading document…</p> : !document ? (
 					<p className="error" role="alert">{error || 'Document not found.'}</p>
 				) : (
-					<form className="document-form" onSubmit={(event) => {
-						event.preventDefault();
-						void saveDocument({ name, content }, version.current);
-					}}>
-						<div className="editor-toolbar">
-							<label className="document-name">
-								Document name
-								<input value={name} onChange={(event) => changeDraft({ name: event.target.value })} required maxLength={100} />
-							</label>
-							<div className="editor-actions">
-								<span className={`save-status save-${saveState}`} role="status">
-									{saveState === 'saving' ? 'Saving…' : conflict ? 'Version conflict' : saveState === 'failed' ? 'Save failed' : dirty ? 'Unsaved changes' : 'Saved'}
-								</span>
-								<button type="button" onClick={() => void saveDocument()} disabled={!dirty || saveState === 'saving' || Boolean(conflict)}>
-									{saveState === 'failed' ? 'Retry save' : 'Save now'}
-								</button>
-								<button className="button-danger" type="button" onClick={deleteDocument} disabled={deleting || saveState === 'saving'}>
-									{deleting ? 'Deleting…' : 'Delete'}
-								</button>
+					<>
+						<form className="document-form" onSubmit={(event) => {
+							event.preventDefault();
+							void saveDocument({ name, content }, version.current);
+						}}>
+							<div className="branch-toolbar panel">
+								<label>
+									Branch
+									<select
+										value={branchName}
+										onChange={(event) => setBranchName(event.target.value)}
+										disabled={dirty || saveState === 'saving' || saveState === 'loading' || Boolean(conflict) || editorLocked}
+									>
+										{branches.map((branch) => (
+											<option key={branch.id} value={branch.name}>{branch.name}</option>
+										))}
+									</select>
+								</label>
+								<Link
+									className="button-secondary"
+									to={`/projects/${projectId}/documents/${documentId}/branches?branch=${encodeURIComponent(branchName)}`}
+									aria-disabled={editorLocked}
+									onClick={(event) => {
+										if (editorLocked) event.preventDefault();
+									}}
+								>
+									Manage branches
+								</Link>
+								<span className="muted">Save the current draft before switching branches.</span>
 							</div>
-						</div>
-						{error && <p className="error" role="alert">{error}</p>}
-						{storageWarning && <p className="warning" role="status">{storageWarning}</p>}
-						{conflict && (
-							<div className="conflict-panel" role="alert">
-								<p>This document was changed elsewhere. Your local draft is preserved. Choose which version to keep.</p>
+							<div className="editor-toolbar">
+								<label className="document-name">
+									Document name
+									<input value={name} onChange={(event) => changeDraft({ name: event.target.value })} required maxLength={100} disabled={editorLocked} />
+								</label>
 								<div className="editor-actions">
-									<button className="button-secondary" type="button" onClick={useServerVersion}>Load latest server version</button>
-									<button type="button" onClick={overwriteWithDraft}>Keep my draft and overwrite</button>
+									<span className={`save-status save-${saveState}`} role="status">
+										{saveState === 'saving' ? 'Saving…' : conflict ? 'Version conflict' : saveState === 'failed' ? 'Save failed' : dirty ? 'Unsaved changes' : 'Saved'}
+									</span>
+									<button type="button" onClick={() => void saveDocument()} disabled={!dirty || saveState === 'saving' || Boolean(conflict)}>
+										{saveState === 'failed' ? 'Retry save' : 'Save now'}
+									</button>
+									<button className="button-danger" type="button" onClick={deleteDocument} disabled={deleting || saveState === 'saving' || editorLocked}>
+										{deleting ? 'Deleting…' : 'Delete'}
+									</button>
 								</div>
 							</div>
-						)}
-						<label className="editor-label">Markdown content</label>
-						<Suspense fallback={<p className="muted">Loading Markdown editor…</p>}>
-							<MarkdownEditor value={content} onChange={(value) => changeDraft({ content: value })} />
-						</Suspense>
-					</form>
+							{error && <p className="error" role="alert">{error}</p>}
+							{storageWarning && <p className="warning" role="status">{storageWarning}</p>}
+							{conflict && (
+								<div className="conflict-panel" role="alert">
+									<p>This document was changed elsewhere. Your local draft is preserved. Choose which version to keep.</p>
+									<div className="editor-actions">
+										<button className="button-secondary" type="button" onClick={useServerVersion}>Load latest server version</button>
+										<button type="button" onClick={overwriteWithDraft}>Keep my draft and overwrite</button>
+									</div>
+								</div>
+							)}
+							<label className="editor-label">Markdown content</label>
+							<Suspense fallback={<p className="muted">Loading Markdown editor…</p>}>
+								<MarkdownEditor value={content} onChange={(value) => changeDraft({ content: value })} editable={!editorLocked} />
+							</Suspense>
+						</form>
+
+						<section className="panel commit-panel">
+							<div className="section-heading">
+								<h2>Create commit</h2>
+								<span className="muted">{branchName} branch</span>
+							</div>
+							<form className="commit-form" onSubmit={commitDraft}>
+								<label>
+									Commit message
+									<input
+										value={commitMessage}
+										onChange={(event) => setCommitMessage(event.target.value)}
+										maxLength={500}
+										required
+										placeholder="Describe this version"
+									/>
+								</label>
+								<button type="submit" disabled={committing || dirty || saveState !== 'saved' || Boolean(conflict)}>
+									{committing ? 'Committing…' : 'Commit saved draft'}
+								</button>
+							</form>
+						</section>
+
+						<section className="section history-section">
+							<div className="section-heading">
+								<h2>Commit history</h2>
+								<span className="muted">{commits.length}</span>
+							</div>
+							{historyError && <p className="error" role="alert">{historyError}</p>}
+							{commits.length > 0 && (
+								<div className="compare-controls panel">
+									<label>
+										Compare from
+										<select value={fromCommitId} onChange={(event) => setFromCommitId(event.target.value)}>
+											{commits.map((commit) => (
+												<option key={commit.id} value={commit.id}>
+													{commit.message} · {new Date(commit.createdAt).toLocaleString()}
+												</option>
+											))}
+										</select>
+									</label>
+									<label>
+										Compare to
+										<select value={toCommitId} onChange={(event) => setToCommitId(event.target.value)}>
+											{commits.map((commit) => (
+												<option key={commit.id} value={commit.id}>
+													{commit.message} · {new Date(commit.createdAt).toLocaleString()}
+												</option>
+											))}
+										</select>
+									</label>
+									<button type="button" onClick={() => void compareSelectedCommits()} disabled={comparisonLoading}>
+										{comparisonLoading ? 'Comparing…' : 'Compare'}
+									</button>
+								</div>
+							)}
+							{comparisonLoading && <p className="muted">Comparing snapshots…</p>}
+							{comparison && <CommitDiffViewer comparison={comparison} />}
+							{historyLoading ? <p className="muted">Loading history…</p> : commits.length === 0 ? (
+								<p className="empty-state">No commits yet.</p>
+							) : (
+								<ul className="commit-list">
+									{commits.map((commit) => (
+										<li className="commit-item" key={commit.id}>
+											<div className="commit-summary">
+												<strong>{commit.message}</strong>
+												<span className="commit-meta">
+													{commit.authorName} · {new Date(commit.createdAt).toLocaleString()} · <code>{commit.hash.trim()}</code>
+												</span>
+											</div>
+											<div className="editor-actions">
+												<button className="button-secondary" type="button" onClick={() => void inspectCommit(commit.id)}>
+													Inspect
+												</button>
+												<button
+													className="button-secondary"
+													type="button"
+													onClick={() => void restoreSnapshot(commit)}
+													disabled={dirty || saveState !== 'saved' || Boolean(conflict) || restoringCommitId !== null}
+												>
+													{restoringCommitId === commit.id ? 'Restoring…' : 'Restore'}
+												</button>
+											</div>
+										</li>
+									))}
+								</ul>
+							)}
+							{snapshotLoading && <p className="muted">Loading snapshot…</p>}
+							{selectedCommit && (
+								<div className="snapshot-preview">
+									<div className="section-heading">
+										<h3>{selectedCommit.message}</h3>
+										<button className="button-secondary" type="button" onClick={() => setSelectedCommit(null)}>Close snapshot</button>
+									</div>
+									<p className="commit-meta">
+										{selectedCommit.authorName} · {new Date(selectedCommit.createdAt).toLocaleString()} · <code>{selectedCommit.hash.trim()}</code>
+									</p>
+									<pre>{selectedCommit.content}</pre>
+								</div>
+							)}
+						</section>
+					</>
 				)}
 			</main>
+		</div>
+	);
+}
+
+function BranchesPage() {
+	const { projectId, documentId } = useParams();
+	const navigate = useNavigate();
+	const [searchParams] = useSearchParams();
+	const basePath = `/projects/${projectId}/documents/${documentId}`;
+	const returnBranch = searchParams.get('branch') || 'main';
+	const [document, setDocument] = useState(null);
+	const [branches, setBranches] = useState([]);
+	const [commits, setCommits] = useState([]);
+	const [sourceBranchName, setSourceBranchName] = useState('main');
+	const [sourceCommitId, setSourceCommitId] = useState('');
+	const [newBranchName, setNewBranchName] = useState('');
+	const [fromBranchName, setFromBranchName] = useState('main');
+	const [fromCommitId, setFromCommitId] = useState('');
+	const [toBranchName, setToBranchName] = useState('main');
+	const [toCommitId, setToCommitId] = useState('');
+	const [comparison, setComparison] = useState(null);
+	const [mergeSourceName, setMergeSourceName] = useState('');
+	const [mergeTargetName, setMergeTargetName] = useState('main');
+	const [mergePreview, setMergePreview] = useState(null);
+	const [mergeChoices, setMergeChoices] = useState({});
+	const [mergeMessage, setMergeMessage] = useState('');
+	const [loading, setLoading] = useState(true);
+	const [creating, setCreating] = useState(false);
+	const [comparing, setComparing] = useState(false);
+	const [previewingMerge, setPreviewingMerge] = useState(false);
+	const [merging, setMerging] = useState(false);
+	const [mergeNotice, setMergeNotice] = useState('');
+	const [error, setError] = useState('');
+
+	useEffect(() => {
+		let active = true;
+		setLoading(true);
+		setError('');
+		Promise.all([
+			apiRequest(`/api/v1/documents/${documentId}`),
+			apiRequest(`/api/v1/documents/${documentId}/branches`),
+			apiRequest(`/api/v1/documents/${documentId}/commits`),
+		])
+			.then(([documentResult, branchResult, commitResult]) => {
+				if (!active) return;
+				setDocument(documentResult.document);
+				setBranches(branchResult.branches);
+				setCommits(commitResult.commits);
+			})
+			.catch((loadError) => {
+				if (active) setError(loadError.message);
+			})
+			.finally(() => {
+				if (active) setLoading(false);
+			});
+		return () => { active = false; };
+	}, [documentId]);
+
+	useEffect(() => {
+		if (!branches.length) return;
+		const initialBranch = branches.find(({ name }) => name === 'main') ?? branches[0];
+		setSourceBranchName((name) => branches.some((branch) => branch.name === name) ? name : initialBranch.name);
+		setFromBranchName((name) => branches.some((branch) => branch.name === name) ? name : initialBranch.name);
+		setToBranchName((name) => branches.some((branch) => branch.name === name) ? name : initialBranch.name);
+		setMergeSourceName((name) => branches.some((branch) => branch.name === name)
+			? name
+			: branches.find((branch) => branch.name !== 'main')?.name ?? '');
+		setMergeTargetName((name) => branches.some((branch) => branch.name === name) ? name : initialBranch.name);
+	}, [branches]);
+
+	const sourceBranch = branches.find(({ name }) => name === sourceBranchName);
+	const sourceCommits = getBranchHistory(sourceBranch, commits);
+	const fromBranch = branches.find(({ name }) => name === fromBranchName);
+	const fromCommits = getBranchHistory(fromBranch, commits);
+	const toBranch = branches.find(({ name }) => name === toBranchName);
+	const toCommits = getBranchHistory(toBranch, commits);
+
+	useEffect(() => {
+		setSourceCommitId((current) => sourceCommits.some(({ id }) => id === current)
+			? current
+			: sourceBranch?.headCommitId ?? sourceCommits[0]?.id ?? '');
+	}, [sourceBranch?.headCommitId, sourceBranchName, commits]);
+
+	useEffect(() => {
+		setFromCommitId((current) => fromCommits.some(({ id }) => id === current)
+			? current
+			: fromBranch?.headCommitId ?? fromCommits[0]?.id ?? '');
+	}, [fromBranch?.headCommitId, fromBranchName, commits]);
+
+	useEffect(() => {
+		setToCommitId((current) => toCommits.some(({ id }) => id === current)
+			? current
+			: toBranch?.headCommitId ?? toCommits[0]?.id ?? '');
+	}, [toBranch?.headCommitId, toBranchName, commits]);
+
+	async function refreshBranchData() {
+		const [branchResult, commitResult] = await Promise.all([
+			apiRequest(`/api/v1/documents/${documentId}/branches`),
+			apiRequest(`/api/v1/documents/${documentId}/commits`),
+		]);
+		setBranches(branchResult.branches);
+		setCommits(commitResult.commits);
+	}
+
+	async function createBranch(event) {
+		event.preventDefault();
+		if (!sourceBranch || !sourceCommitId) return;
+		setCreating(true);
+		setError('');
+		try {
+			await apiRequest(`/api/v1/documents/${documentId}/branches`, {
+				method: 'POST',
+				body: {
+					name: newBranchName,
+					fromBranchName: sourceBranchName,
+					fromCommitId: sourceCommitId,
+				},
+			});
+			setNewBranchName('');
+			await refreshBranchData();
+		} catch (createError) {
+			setError(createError.message);
+		} finally {
+			setCreating(false);
+		}
+	}
+
+	async function compareCommits() {
+		if (!fromCommitId || !toCommitId) return;
+		setComparing(true);
+		setError('');
+		setComparison(null);
+		try {
+			const query = new URLSearchParams({ fromCommitId, toCommitId });
+			const { comparison: result } = await apiRequest(
+				`/api/v1/documents/${documentId}/compare?${query}`,
+			);
+			setComparison(result);
+		} catch (compareError) {
+			setError(compareError.message);
+		} finally {
+			setComparing(false);
+		}
+	}
+
+	async function previewBranchMerge() {
+		if (!mergeSourceName || !mergeTargetName) return;
+		setPreviewingMerge(true);
+		setMergeNotice('');
+		setError('');
+		try {
+			const { merge } = await apiRequest(`/api/v1/documents/${documentId}/merge-preview`, {
+				method: 'POST',
+				body: { sourceBranchName: mergeSourceName, targetBranchName: mergeTargetName },
+			});
+			setMergePreview(merge);
+			setMergeChoices({});
+			setMergeMessage(`Merge ${mergeSourceName} into ${mergeTargetName}`);
+		} catch (previewError) {
+			setError(previewError.message);
+			setMergePreview(null);
+		} finally {
+			setPreviewingMerge(false);
+		}
+	}
+
+	async function applyBranchMerge() {
+		if (!mergePreview || mergePreview.status === 'UP_TO_DATE' || mergePreview.tooLarge) return;
+		const choices = {};
+		for (const [index, choice] of Object.entries(mergeChoices)) {
+			if (choice.type) choices[index] = choice;
+		}
+		let content = mergePreview.content;
+		try {
+			if (!mergePreview.clean) content = assembleMergePreview(mergePreview, choices);
+		} catch (resolveError) {
+			setError(resolveError.message);
+			return;
+		}
+		setMerging(true);
+		setMergeNotice('');
+		setError('');
+		try {
+			const result = await apiRequest(`/api/v1/documents/${documentId}/merges`, {
+				method: 'POST',
+				body: {
+					sourceBranchName: mergePreview.source.name,
+					targetBranchName: mergePreview.target.name,
+					expectedSourceHeadId: mergePreview.source.headCommitId,
+					expectedTargetHeadId: mergePreview.target.headCommitId,
+					expectedTargetUpdatedAt: mergePreview.target.updatedAt,
+					message: mergeMessage,
+					content,
+				},
+			});
+			setMergeNotice(`Created merge commit ${result.commit.hash.trim().slice(0, 12)}.`);
+			setMergePreview(null);
+			await refreshBranchData();
+		} catch (mergeError) {
+			setError(mergeError.message);
+		} finally {
+			setMerging(false);
+		}
+	}
+
+	return (
+		<div className="page-shell">
+			<AppHeader
+				title={`${document?.name || 'Document'} branches`}
+				backTo={`${basePath}?branch=${encodeURIComponent(returnBranch)}`}
+				backLabel="Back to editor"
+			/>
+			<main className="content editor-content">
+				{error && <p className="error" role="alert">{error}</p>}
+				{mergeNotice && <p className="success" role="status">{mergeNotice}</p>}
+				{loading ? <p className="muted">Loading branches…</p> : (
+					<>
+						<section className="panel branch-create-panel">
+							<h2>Create branch</h2>
+							<form className="branch-create-form" onSubmit={createBranch}>
+								<label>
+									Branch name
+									<input
+										value={newBranchName}
+										onChange={(event) => setNewBranchName(event.target.value)}
+										required
+										maxLength={100}
+									/>
+								</label>
+								<label>
+									Source branch
+									<select value={sourceBranchName} onChange={(event) => setSourceBranchName(event.target.value)}>
+										{branches.map((branch) => <option key={branch.id} value={branch.name}>{branch.name}</option>)}
+									</select>
+								</label>
+								<label>
+									Starting commit
+									<select value={sourceCommitId} onChange={(event) => setSourceCommitId(event.target.value)} required>
+										{sourceCommits.map((commit) => (
+											<option key={commit.id} value={commit.id}>
+												{commit.message} · {commit.branchName} · {commit.hash.trim().slice(0, 12)}
+											</option>
+										))}
+									</select>
+								</label>
+								<button type="submit" disabled={creating || !sourceCommitId}>
+									{creating ? 'Creating…' : 'Create branch'}
+								</button>
+							</form>
+						</section>
+
+						<section className="section">
+							<div className="section-heading">
+								<h2>Branches</h2>
+								<span className="muted">{branches.length}</span>
+							</div>
+							{branches.length === 0 ? <p className="empty-state">No branches found.</p> : (
+								<div className="branch-list">
+									{branches.map((branch) => {
+										const history = getBranchHistory(branch, commits);
+										const origin = branch.createdFromCommit;
+										return (
+											<article className="panel branch-card" key={branch.id}>
+												<div className="branch-card-heading">
+													<div>
+														<h3>{branch.name}</h3>
+														<p className="commit-meta">
+															Head: {branch.headCommit?.message ?? 'No commit'} · {branch.headCommit?.hash?.trim().slice(0, 12) ?? '—'}
+														</p>
+														{origin && (
+															<p className="commit-meta">
+																Started from {branch.createdFromBranch?.name ?? origin.branch.name} · {origin.message} · {origin.hash.trim().slice(0, 12)}
+															</p>
+														)}
+													</div>
+													<button
+														className="button-secondary"
+														type="button"
+														onClick={() => navigate(`${basePath}?branch=${encodeURIComponent(branch.name)}`)}
+													>
+														Switch to branch
+													</button>
+												</div>
+												<h4>Reachable commit history</h4>
+												{history.length === 0 ? <p className="muted">No commits on this branch yet.</p> : (
+													<ul className="branch-commit-list">
+														{history.map((commit) => (
+															<li key={commit.id} className={commit.isInherited ? 'inherited-commit' : 'unique-commit'}>
+																<strong>{commit.message}</strong>
+																<span className="commit-meta">
+																	{commit.isInherited ? 'Inherited' : 'Unique to this branch'} · {commit.branchName} · {commit.authorName} · {new Date(commit.createdAt).toLocaleString()}
+																</span>
+																<code>{commit.hash.trim()}</code>
+															</li>
+														))}
+													</ul>
+												)}
+											</article>
+										);
+									})}
+								</div>
+							)}
+						</section>
+
+						<section className="section">
+							<div className="section-heading"><h2>Merge branches</h2></div>
+							<div className="panel merge-panel">
+								<div className="compare-controls">
+									<label>
+										Source branch
+										<select value={mergeSourceName} onChange={(event) => {
+											setMergeSourceName(event.target.value);
+											setMergePreview(null);
+										}}>
+											{branches.filter((branch) => branch.name !== mergeTargetName)
+												.map((branch) => <option key={branch.id} value={branch.name}>{branch.name}</option>)}
+										</select>
+									</label>
+									<label>
+										Target branch
+										<select value={mergeTargetName} onChange={(event) => {
+											setMergeTargetName(event.target.value);
+											setMergePreview(null);
+										}}>
+											{branches.filter((branch) => branch.name !== mergeSourceName)
+												.map((branch) => <option key={branch.id} value={branch.name}>{branch.name}</option>)}
+										</select>
+									</label>
+									<button type="button" onClick={() => void previewBranchMerge()}
+										disabled={previewingMerge || !mergeSourceName || !mergeTargetName}>
+										{previewingMerge ? 'Preparing…' : 'Preview merge'}
+									</button>
+								</div>
+								{mergePreview && (
+									<div className="merge-preview">
+										<p>
+											<strong>{mergePreview.source.name}</strong> → <strong>{mergePreview.target.name}</strong>
+											{' · '}
+											{mergePreview.status === 'UP_TO_DATE'
+												? 'No merge needed'
+												: mergePreview.baseCommitIds.length
+													? `${mergePreview.baseCommitIds.length} common base${mergePreview.baseCommitIds.length === 1 ? '' : 's'}`
+													: 'No common ancestor; using an empty base'}
+										</p>
+										{mergePreview.degradedBase && (
+											<p className="error">Multiple common ancestors required a conservative virtual-base fallback.</p>
+										)}
+										{mergePreview.status === 'UP_TO_DATE' ? (
+											<p className="muted">The source branch is already included in the target.</p>
+										) : !mergePreview.target.headCommitId || !mergePreview.source.headCommitId ? (
+											<p className="error">Both branches need a commit before they can be merged.</p>
+										) : mergePreview.tooLarge ? (
+											<p className="error">This document or its changes exceed the safe merge limits.</p>
+										) : mergePreview.clean ? (
+											<p className="success">No conflicting edits. The merge can be completed automatically.</p>
+										) : mergePreview.regions.length === 0 ? (
+											<p className="error">Both branches need a commit before they can be merged.</p>
+										) : (
+											<>
+												<p className="muted">Resolve each conflict. The target branch is “ours”; the source branch is “theirs”.</p>
+												{mergePreview.regions.map((region, index) => region.type !== 'conflict' ? null : (
+													<fieldset className="merge-conflict" key={index}>
+														<legend>Conflict {index + 1}</legend>
+														<div className="merge-conflict-sides">
+															<div><strong>Common base</strong><pre>{region.base.join('\n') || '(empty)'}</pre></div>
+															<div><strong>Target (ours)</strong><pre>{region.ours.join('\n') || '(empty)'}</pre></div>
+															<div><strong>Source (theirs)</strong><pre>{region.theirs.join('\n') || '(empty)'}</pre></div>
+														</div>
+														<label>
+															Resolution
+															<select
+																value={mergeChoices[index]?.type ?? ''}
+																onChange={(event) => setMergeChoices((current) => ({
+																	...current,
+																	[index]: { ...current[index], type: event.target.value },
+																}))}
+															>
+																<option value="">Choose a resolution</option>
+																<option value="OURS">Use target</option>
+																<option value="THEIRS">Use source</option>
+																<option value="BOTH">Keep both</option>
+																<option value="BASE">Use common base</option>
+																<option value="CUSTOM">Enter custom text</option>
+															</select>
+														</label>
+														{mergeChoices[index]?.type === 'CUSTOM' && (
+															<label>
+																Custom resolution
+																<textarea
+																	value={mergeChoices[index]?.text ?? ''}
+																	onChange={(event) => setMergeChoices((current) => ({
+																		...current,
+																		[index]: { ...current[index], text: event.target.value },
+																	}))}
+																	rows={4}
+																/>
+															</label>
+														)}
+													</fieldset>
+												))}
+											</>
+										)}
+										{mergePreview.status !== 'UP_TO_DATE'
+											&& mergePreview.target.headCommitId && mergePreview.source.headCommitId
+											&& !mergePreview.tooLarge
+											&& (mergePreview.clean || mergePreview.regions.some((region) => region.type === 'conflict')) && (
+												<>
+													<label>
+														Merge commit message
+														<input value={mergeMessage} onChange={(event) => setMergeMessage(event.target.value)} maxLength={500} required />
+													</label>
+													<button type="button" onClick={() => void applyBranchMerge()} disabled={merging}>
+														{merging ? 'Merging…' : 'Create merge commit'}
+													</button>
+												</>
+											)}
+									</div>
+								)}
+							</div>
+						</section>
+
+						<section className="section">
+							<div className="section-heading"><h2>Compare commits across branches</h2></div>
+							<div className="compare-controls panel cross-branch-compare">
+								<label>
+									Source branch
+									<select value={fromBranchName} onChange={(event) => setFromBranchName(event.target.value)}>
+										{branches.map((branch) => <option key={branch.id} value={branch.name}>{branch.name}</option>)}
+									</select>
+								</label>
+								<label>
+									Source commit
+									<select value={fromCommitId} onChange={(event) => setFromCommitId(event.target.value)}>
+										{fromCommits.map((commit) => (
+											<option key={commit.id} value={commit.id}>{commit.message} · {commit.hash.trim().slice(0, 12)}</option>
+										))}
+									</select>
+								</label>
+								<label>
+									Target branch
+									<select value={toBranchName} onChange={(event) => setToBranchName(event.target.value)}>
+										{branches.map((branch) => <option key={branch.id} value={branch.name}>{branch.name}</option>)}
+									</select>
+								</label>
+								<label>
+									Target commit
+									<select value={toCommitId} onChange={(event) => setToCommitId(event.target.value)}>
+										{toCommits.map((commit) => (
+											<option key={commit.id} value={commit.id}>{commit.message} · {commit.hash.trim().slice(0, 12)}</option>
+										))}
+									</select>
+								</label>
+								<button type="button" onClick={() => void compareCommits()} disabled={comparing || !fromCommitId || !toCommitId}>
+									{comparing ? 'Comparing…' : 'Compare'}
+								</button>
+							</div>
+							{comparison && <CommitDiffViewer comparison={comparison} />}
+						</section>
+					</>
+				)}
+			</main>
+		</div>
+	);
+}
+
+function assembleMergePreview(preview, choices) {
+	const lines = [];
+	preview.regions.forEach((region, index) => {
+		if (region.type !== 'conflict') {
+			lines.push(...region.lines);
+			return;
+		}
+		const choice = choices[index];
+		if (!choice?.type) throw new Error(`Choose a resolution for conflict ${index + 1}.`);
+		if (choice.type === 'OURS') lines.push(...region.ours);
+		else if (choice.type === 'THEIRS') lines.push(...region.theirs);
+		else if (choice.type === 'BOTH') lines.push(...region.ours, ...region.theirs);
+		else if (choice.type === 'BASE') lines.push(...region.base);
+		else if (choice.type === 'CUSTOM' && choice.text) lines.push(...choice.text.replace(/\r\n?/g, '\n').split('\n'));
+	});
+	return lines.join('\n');
+}
+
+function getBranchHistory(branch, commits) {
+	if (!branch?.headCommitId) return [];
+	const commitById = new Map(commits.map((commit) => [commit.id, commit]));
+	const reachable = new Set();
+	const pending = [branch.headCommitId];
+	while (pending.length) {
+		const id = pending.pop();
+		if (!id || reachable.has(id)) continue;
+		const commit = commitById.get(id);
+		if (!commit) continue;
+		reachable.add(id);
+		pending.push(commit.firstParentId, commit.secondParentId);
+	}
+	return commits
+		.filter((commit) => reachable.has(commit.id))
+		.map((commit) => ({ ...commit, isInherited: commit.branchName !== branch.name }));
+}
+
+function CommitDiffViewer({ comparison }) {
+	return (
+		<div className="diff-viewer" aria-label="Commit comparison">
+			<div className="diff-summary">
+				<strong>{comparison.from.branchName}: {comparison.from.message}</strong>
+				<span>→</span>
+				<strong>{comparison.to.branchName}: {comparison.to.message}</strong>
+				<span className="diff-counts">
+					<span className="diff-added-count">+{comparison.addedLines}</span>
+					<span className="diff-removed-count">−{comparison.removedLines}</span>
+				</span>
+			</div>
+			{comparison.parts.length === 0 ? (
+				<p className="empty-state">The snapshots are identical.</p>
+			) : (
+				<pre className="diff-content">{comparison.parts.flatMap((part, partIndex) => {
+					const lines = part.value.match(/[^\n]*\n|[^\n]+$/g) ?? [];
+					return lines.map((line, lineIndex) => (
+						<span
+							className={`diff-line ${part.added ? 'diff-added' : ''} ${part.removed ? 'diff-removed' : ''}`}
+							key={`${partIndex}-${lineIndex}`}
+						>
+							<span className="diff-mark">{part.added ? '+' : part.removed ? '−' : ' '}</span>
+							<span>{line.replace(/\n$/, '') || '\u00a0'}</span>
+						</span>
+					));
+				})}</pre>
+			)}
 		</div>
 	);
 }
@@ -621,6 +1535,7 @@ export default function App() {
 				<Route path="/signup" element={<AuthForm mode="signup" />} />
 				<Route path="/projects" element={<ProtectedRoute><ProjectsPage /></ProtectedRoute>} />
 				<Route path="/projects/:projectId" element={<ProtectedRoute><ProjectPage /></ProtectedRoute>} />
+				<Route path="/projects/:projectId/documents/:documentId/branches" element={<ProtectedRoute><BranchesPage /></ProtectedRoute>} />
 				<Route path="/projects/:projectId/documents/:documentId" element={<ProtectedRoute><DocumentPage /></ProtectedRoute>} />
 				<Route path="*" element={<Navigate to="/projects" replace />} />
 			</Routes>

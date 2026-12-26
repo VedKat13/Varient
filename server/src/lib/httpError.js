@@ -42,6 +42,10 @@ export function branchNotFoundError(name) {
 	return new HttpError(404, 'BRANCH_NOT_FOUND', `Branch "${name}" not found.`);
 }
 
+export function commitNotFoundError() {
+	return new HttpError(404, 'COMMIT_NOT_FOUND', 'Commit snapshot not found.');
+}
+
 export function notFoundError(resource) {
 	return new HttpError(404, 'NOT_FOUND', `${resource} not found.`);
 }

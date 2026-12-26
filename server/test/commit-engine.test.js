@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
-import { createCommit } from '../src/services/commits.js';
+import { createCommit, createLineDiff } from '../src/services/commits.js';
 
 const userId = 'user-1';
 const documentId = 'document-1';
@@ -10,7 +10,7 @@ const initialCommitId = 'commit-initial';
 
 test('creates an immutable full-content snapshot and advances its branch head atomically', async () => {
 	const prisma = createTransactionalPrisma();
-	const expectedUpdatedAt = prisma.state.document.updatedAt.toISOString();
+	const expectedUpdatedAt = prisma.state.branch.updatedAt.toISOString();
 
 	const result = await createCommit(
 		prisma.client,
@@ -32,13 +32,14 @@ test('creates an immutable full-content snapshot and advances its branch head at
 	assert.equal(result.commit.secondParentId, null);
 	assert.equal(result.branch.headCommitId, result.commit.id);
 	assert.equal(prisma.state.branch.headCommitId, result.commit.id);
+	assert.equal(result.branch.updatedAt.toISOString(), prisma.state.branch.updatedAt.toISOString());
 	assert.equal(prisma.state.commits.length, 2);
 	assert.notEqual(result.document.updatedAt.toISOString(), expectedUpdatedAt);
 });
 
 test('rejects a stale draft without creating a commit or moving the branch head', async () => {
 	const prisma = createTransactionalPrisma();
-	const staleVersion = new Date(prisma.state.document.updatedAt.getTime() - 1000).toISOString();
+	const staleVersion = new Date(prisma.state.branch.updatedAt.getTime() - 1000).toISOString();
 
 	await assert.rejects(
 		createCommit(
@@ -63,7 +64,7 @@ test('links later commits to the previous branch head as first parent', async ()
 		userId,
 		'Author',
 		documentId,
-		{ message: 'First', expectedUpdatedAt: prisma.state.document.updatedAt.toISOString() },
+		{ message: 'First', expectedUpdatedAt: prisma.state.branch.updatedAt.toISOString() },
 	);
 	const second = await createCommit(
 		prisma.client,
@@ -77,7 +78,7 @@ test('links later commits to the previous branch head as first parent', async ()
 	assert.equal(prisma.state.branch.headCommitId, second.commit.id);
 });
 
-test('rolls back the snapshot and document version if branch head compare-and-swap fails', async () => {
+test('rolls back the snapshot and branch version if head compare-and-swap fails', async () => {
 	const prisma = createTransactionalPrisma({ rejectHeadUpdate: true });
 
 	await assert.rejects(
@@ -86,19 +87,19 @@ test('rolls back the snapshot and document version if branch head compare-and-sw
 			userId,
 			'Author',
 			documentId,
-			{ message: 'Concurrent commit', expectedUpdatedAt: prisma.state.document.updatedAt.toISOString() },
+			{ message: 'Concurrent commit', expectedUpdatedAt: prisma.state.branch.updatedAt.toISOString() },
 		),
 		(error) => error.code === 'BRANCH_HEAD_CONFLICT',
 	);
 
 	assert.equal(prisma.state.commits.length, 1);
 	assert.equal(prisma.state.branch.headCommitId, initialCommitId);
-	assert.equal(prisma.state.document.updatedAt.toISOString(), '2026-01-01T00:00:00.000Z');
+	assert.equal(prisma.state.branch.updatedAt.toISOString(), '2026-01-01T00:00:00.000Z');
 });
 
 test('rejects invalid commit messages and missing expected versions', async () => {
 	const prisma = createTransactionalPrisma();
-	const expectedUpdatedAt = prisma.state.document.updatedAt.toISOString();
+	const expectedUpdatedAt = prisma.state.branch.updatedAt.toISOString();
 
 	await assert.rejects(
 		createCommit(prisma.client, userId, 'Author', documentId, {
@@ -112,6 +113,76 @@ test('rejects invalid commit messages and missing expected versions', async () =
 		(error) => error.code === 'VERSION_REQUIRED',
 	);
 	assert.equal(prisma.state.commits.length, 1);
+});
+
+test('committing one branch leaves another branch draft and head unchanged', async () => {
+	const prisma = createTransactionalPrisma();
+	const feature = {
+		id: 'branch-feature',
+		documentId,
+		name: 'feature',
+		draftContent: 'feature draft',
+		updatedAt: new Date('2026-01-02T00:00:00.000Z'),
+		headCommitId: 'feature-start',
+	};
+	prisma.state.branches.push(feature);
+
+	const result = await createCommit(
+		prisma.client,
+		userId,
+		'Author',
+		documentId,
+		{
+			message: 'Feature commit',
+			expectedUpdatedAt: feature.updatedAt.toISOString(),
+			branchName: 'feature',
+		},
+	);
+
+	assert.equal(result.commit.content, 'feature draft');
+	assert.equal(result.commit.firstParentId, 'feature-start');
+	assert.equal(feature.headCommitId, result.commit.id);
+	assert.equal(prisma.state.branch.headCommitId, initialCommitId);
+	assert.equal(prisma.state.branch.draftContent, 'draft body');
+});
+
+test('line diff handles identical and empty snapshots', () => {
+	assert.deepEqual(createLineDiff('same\n', 'same\n'), {
+		parts: [{ value: 'same\n', added: false, removed: false, count: 1 }],
+		addedLines: 0,
+		removedLines: 0,
+	});
+	assert.deepEqual(createLineDiff('', ''), {
+		parts: [],
+		addedLines: 0,
+		removedLines: 0,
+	});
+});
+
+test('line diff reports insertions and deletions', () => {
+	const inserted = createLineDiff('first\nlast\n', 'first\nmiddle\nlast\n');
+	assert.equal(inserted.addedLines, 1);
+	assert.equal(inserted.removedLines, 0);
+	assert.deepEqual(inserted.parts.filter(({ added }) => added).map(({ value }) => value), ['middle\n']);
+
+	const deleted = createLineDiff('first\nmiddle\nlast\n', 'first\nlast\n');
+	assert.equal(deleted.addedLines, 0);
+	assert.equal(deleted.removedLines, 1);
+	assert.deepEqual(deleted.parts.filter(({ removed }) => removed).map(({ value }) => value), ['middle\n']);
+});
+
+test('line diff represents overlapping changes as deletions and additions', () => {
+	const diff = createLineDiff('one\nold value\nthree\n', 'one\nnew value\nthree\n');
+	assert.equal(diff.addedLines, 1);
+	assert.equal(diff.removedLines, 1);
+	assert.deepEqual(
+		diff.parts.filter(({ added, removed }) => added || removed)
+			.map(({ value, added, removed }) => ({ value, added, removed })),
+		[
+			{ value: 'old value\n', added: false, removed: true },
+			{ value: 'new value\n', added: true, removed: false },
+		],
+	);
 });
 
 function createTransactionalPrisma({ rejectHeadUpdate = false } = {}) {
@@ -128,8 +199,11 @@ function createTransactionalPrisma({ rejectHeadUpdate = false } = {}) {
 			id: branchId,
 			documentId,
 			name: 'main',
+			draftContent: 'draft body',
+			updatedAt: initialUpdatedAt,
 			headCommitId: initialCommitId,
 		},
+		branches: [],
 		commits: [{
 			id: initialCommitId,
 			branchId,
@@ -158,16 +232,25 @@ function createTransactionalPrisma({ rejectHeadUpdate = false } = {}) {
 		},
 		branch: {
 			async findFirst({ where }) {
-				return state.branch.documentId === where.documentId && state.branch.name === where.name
-					? { ...state.branch }
-					: null;
+				return state.branches.concat(state.branch).find((branch) =>
+					(!where.id || branch.id === where.id)
+					&& (!where.documentId || branch.documentId === where.documentId)
+					&& (!where.name || branch.name === where.name)) ?? null;
+			},
+			async updateManyAndReturn({ where, data }) {
+				const branch = state.branches.concat(state.branch)
+					.find((entry) => entry.id === where.id
+						&& entry.updatedAt.getTime() === where.updatedAt.getTime());
+				if (!branch) return [];
+				Object.assign(branch, data);
+				return [{ ...branch }];
 			},
 			async updateMany({ where, data }) {
 				if (rejectHeadUpdate) return { count: 0 };
-				if (state.branch.id !== where.id || state.branch.headCommitId !== where.headCommitId) {
-					return { count: 0 };
-				}
-				Object.assign(state.branch, data);
+				const branch = state.branches.concat(state.branch)
+					.find((entry) => entry.id === where.id && entry.headCommitId === where.headCommitId);
+				if (!branch) return { count: 0 };
+				Object.assign(branch, data);
 				return { count: 1 };
 			},
 		},
@@ -184,6 +267,7 @@ function createTransactionalPrisma({ rejectHeadUpdate = false } = {}) {
 		...transaction,
 		async $transaction(callback) {
 			const previousDocument = { ...state.document };
+			const previousBranches = state.branches.map((branch) => ({ ...branch }));
 			const previousBranch = { ...state.branch };
 			const previousCommitCount = state.commits.length;
 			try {
@@ -191,6 +275,7 @@ function createTransactionalPrisma({ rejectHeadUpdate = false } = {}) {
 			} catch (error) {
 				Object.assign(state.document, previousDocument);
 				Object.assign(state.branch, previousBranch);
+				state.branches.splice(0, state.branches.length, ...previousBranches);
 				state.commits.length = previousCommitCount;
 				throw error;
 			}

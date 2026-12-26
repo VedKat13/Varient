@@ -110,15 +110,23 @@ model Branch {
   id           String   @id @default(uuid()) @db.Uuid
   documentId   String   @map("document_id") @db.Uuid
   name         String
-  headCommitId String   @map("head_commit_id") @db.Uuid
+  draftContent String   @default("") @map("draft_content")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+  headCommitId String?  @map("head_commit_id") @db.Uuid
+  createdFromCommitId String? @map("created_from_commit_id") @db.Uuid
+  createdFromBranchId String? @map("created_from_branch_id") @db.Uuid
   createdAt    DateTime @default(now()) @map("created_at")
 
-  document       Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
-  headCommit Commit   @relation("BranchHead", fields: [id, headCommitId], references: [branchId, id], onDelete: NoAction)
-  commits    Commit[] @relation("BranchCommits")
+  document          Document  @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  headCommit        Commit?   @relation("BranchHead", fields: [headCommitId], references: [id], onDelete: NoAction)
+  createdFromCommit Commit?   @relation("BranchOrigin", fields: [createdFromCommitId], references: [id], onDelete: SetNull)
+  createdFromBranch Branch?   @relation("BranchSource", fields: [createdFromBranchId], references: [id], onDelete: SetNull)
+  derivedBranches   Branch[]  @relation("BranchSource")
+  commits           Commit[]  @relation("BranchCommits")
 
   @@unique([documentId, name])
   @@index([documentId])
+  @@index([createdFromBranchId])
   @@map("branches")
 }
 
@@ -136,6 +144,7 @@ model Commit {
 
   branch         Branch   @relation("BranchCommits", fields: [branchId], references: [id], onDelete: Cascade)
   headOf         Branch[] @relation("BranchHead")
+  forkedBranches Branch[] @relation("BranchOrigin")
   firstParent    Commit?  @relation("CommitFirstParent", fields: [firstParentId], references: [id], onDelete: Restrict)
   firstChildren  Commit[] @relation("CommitFirstParent")
   secondParent   Commit?  @relation("CommitSecondParent", fields: [secondParentId], references: [id], onDelete: Restrict)
