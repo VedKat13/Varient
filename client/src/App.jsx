@@ -63,12 +63,17 @@ function clearLocalDraft(key) {
 
 function AuthForm({ mode }) {
 	const navigate = useNavigate();
+	const { data: session, isPending, refetch } = authClient.useSession();
 	const [name, setName] = useState('');
 	const [email, setEmail] = useState('');
 	const [password, setPassword] = useState('');
 	const [error, setError] = useState('');
 	const [submitting, setSubmitting] = useState(false);
 	const isSignup = mode === 'signup';
+
+	useEffect(() => {
+		if (!isPending && session) navigate('/projects', { replace: true });
+	}, [isPending, session, navigate]);
 
 	async function handleSubmit(event) {
 		event.preventDefault();
@@ -84,6 +89,7 @@ function AuthForm({ mode }) {
 				setError(result.error.message || 'Authentication failed.');
 				return;
 			}
+			await refetch();
 			navigate('/projects', { replace: true });
 		} catch (submitError) {
 			setError(submitError.message || 'Authentication failed.');
