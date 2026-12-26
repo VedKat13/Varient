@@ -63,6 +63,16 @@ function clearLocalDraft(key) {
 	window.localStorage.removeItem(key);
 }
 
+function downloadMarkdown(name, content) {
+	const blob = new Blob([content ?? ''], { type: 'text/markdown;charset=utf-8' });
+	const url = URL.createObjectURL(blob);
+	const link = window.document.createElement('a');
+	link.href = url;
+	link.download = `${name.replace(/[\\/:*?"<>|]/g, '_') || 'document'}.md`;
+	link.click();
+	window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 function AuthForm({ mode }) {
 	const navigate = useNavigate();
 	const { data: session, isPending, refetch } = authClient.useSession();
@@ -395,13 +405,7 @@ function ProjectPage() {
 	}
 
 	function exportDocument(document) {
-		const blob = new Blob([document.content ?? ''], { type: 'text/markdown;charset=utf-8' });
-		const url = URL.createObjectURL(blob);
-		const link = window.document.createElement('a');
-		link.href = url;
-		link.download = `${document.name.replace(/[\\/:*?"<>|]/g, '_') || 'document'}.md`;
-		link.click();
-		window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+		downloadMarkdown(document.name, document.content);
 	}
 
 	function startProjectEdit() {
@@ -618,6 +622,9 @@ function DocumentPage() {
 	const version = useRef(null);
 	const documentVersion = useRef(null);
 	const saving = useRef(false);
+	const commitForm = useRef(null);
+	const commitMessageInput = useRef(null);
+	const historySection = useRef(null);
 	const activeDocumentId = useRef(`${userId}:${documentId}:${branchName}`);
 	activeDocumentId.current = `${userId}:${documentId}:${branchName}`;
 
@@ -883,6 +890,41 @@ function DocumentPage() {
 		return () => window.clearTimeout(timer);
 	}, [name, content, dirty, loading, document, conflict, saveAttempt, branchName]);
 
+	useEffect(() => {
+		function handleEditorShortcut(event) {
+			const key = event.key.toLowerCase();
+			const hasCommandModifier = event.metaKey || event.ctrlKey;
+			if (hasCommandModifier && !event.altKey && key === 's') {
+				event.preventDefault();
+				if (dirty && saveState !== 'saving' && !conflict) void saveDocument();
+				return;
+			}
+
+			const activeElement = window.document.activeElement;
+			const isFormField = activeElement instanceof HTMLElement
+				&& activeElement.matches('input, textarea, select');
+			if (!event.ctrlKey && !event.metaKey && event.altKey && event.shiftKey && key === 'h') {
+				if (isFormField) return;
+				event.preventDefault();
+				historySection.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+				historySection.current?.focus({ preventScroll: true });
+				return;
+			}
+
+			if (!hasCommandModifier || event.altKey || event.shiftKey || key !== 'enter') return;
+			if (isFormField && !activeElement.closest('.commit-form')) return;
+			event.preventDefault();
+			if (!commitMessage.trim()) {
+				commitMessageInput.current?.focus();
+				return;
+			}
+			commitForm.current?.requestSubmit();
+		}
+
+		window.addEventListener('keydown', handleEditorShortcut);
+		return () => window.removeEventListener('keydown', handleEditorShortcut);
+	}, [commitMessage, conflict, dirty, saveState, saveDocument]);
+
 	async function commitDraft(event) {
 		event.preventDefault();
 		if (dirty || saveState !== 'saved' || !version.current) {
@@ -1086,8 +1128,11 @@ function DocumentPage() {
 									<span className={`save-status save-${saveState}`} role="status">
 										{saveState === 'saving' ? 'Saving…' : conflict ? 'Version conflict' : saveState === 'failed' ? 'Save failed' : dirty ? 'Unsaved changes' : 'Saved'}
 									</span>
-									<button type="button" onClick={() => void saveDocument()} disabled={!dirty || saveState === 'saving' || Boolean(conflict)}>
+									<button type="button" onClick={() => void saveDocument()} disabled={!dirty || saveState === 'saving' || Boolean(conflict)} aria-keyshortcuts="Control+S Meta+S" title="Save draft (Ctrl/⌘+S)">
 										{saveState === 'failed' ? 'Retry save' : 'Save now'}
+									</button>
+									<button className="button-secondary" type="button" onClick={() => downloadMarkdown(name || 'document', content)}>
+										Download Markdown
 									</button>
 									<button className="button-danger" type="button" onClick={deleteDocument} disabled={deleting || saveState === 'saving' || editorLocked}>
 										{deleting ? 'Deleting…' : 'Delete'}
@@ -1116,10 +1161,11 @@ function DocumentPage() {
 								<h2>Create commit</h2>
 								<span className="muted">{branchName} branch</span>
 							</div>
-							<form className="commit-form" onSubmit={commitDraft}>
+							<form className="commit-form" ref={commitForm} onSubmit={commitDraft}>
 								<label>
 									Commit message
 									<input
+										ref={commitMessageInput}
 										value={commitMessage}
 										onChange={(event) => setCommitMessage(event.target.value)}
 										maxLength={500}
@@ -1127,16 +1173,16 @@ function DocumentPage() {
 										placeholder="Describe this version"
 									/>
 								</label>
-								<button type="submit" disabled={committing || dirty || saveState !== 'saved' || Boolean(conflict)}>
+								<button type="submit" disabled={committing || dirty || saveState !== 'saved' || Boolean(conflict)} aria-keyshortcuts="Control+Enter Meta+Enter" title="Commit saved draft (Ctrl/⌘+Enter)">
 									{committing ? 'Committing…' : 'Commit saved draft'}
 								</button>
 							</form>
 						</section>
 
-						<section className="section history-section">
+						<section className="section history-section" ref={historySection} tabIndex={-1}>
 							<div className="section-heading">
 								<h2>Commit history</h2>
-								<span className="muted">{commits.length}</span>
+								<span className="muted">{commits.length} · Alt+Shift+H to jump here</span>
 							</div>
 							{historyError && <p className="error" role="alert">{historyError}</p>}
 							{commits.length > 0 && (
