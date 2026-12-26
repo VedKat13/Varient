@@ -191,6 +191,31 @@ textarea:focus {
 	margin: 0;
 }
 
+.navigation-confirm-backdrop {
+	position: fixed;
+	z-index: 20;
+	inset: 0;
+	display: grid;
+	place-items: center;
+	padding: 20px;
+	background: #10172580;
+}
+
+.navigation-confirm {
+	display: grid;
+	width: min(100%, 440px);
+	gap: 12px;
+}
+
+.navigation-confirm h2,
+.navigation-confirm p {
+	margin: 0;
+}
+
+.navigation-confirm .editor-actions {
+	justify-content: flex-end;
+}
+
 .save-failed,
 .save-conflict {
 	color: #a52e32;

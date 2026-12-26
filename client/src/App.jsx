@@ -1,13 +1,15 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import {
-	BrowserRouter,
+	createBrowserRouter,
+	createRoutesFromElements,
 	Link,
 	Navigate,
 	Route,
-	Routes,
+	RouterProvider,
 	useNavigate,
 	useParams,
 	useSearchParams,
+	useBlocker,
 } from 'react-router-dom';
 import { authClient } from './lib/auth-client.js';
 import './styles.css';
@@ -470,12 +472,26 @@ function DocumentPage() {
 	const [comparisonLoading, setComparisonLoading] = useState(false);
 	const editorLocked = committing || restoringCommitId !== null;
 	const dirty = savedSnapshot !== null && (name !== savedSnapshot.name || content !== savedSnapshot.content);
+	const hasPendingDraft = dirty || saveState === 'saving' || saveState === 'failed' || Boolean(conflict);
+	const blocker = useBlocker(({ currentLocation, nextLocation }) =>
+		hasPendingDraft
+		&& (currentLocation.pathname !== nextLocation.pathname || currentLocation.search !== nextLocation.search));
 	const latestDraft = useRef({ name: '', content: '' });
 	const version = useRef(null);
 	const documentVersion = useRef(null);
 	const saving = useRef(false);
 	const activeDocumentId = useRef(`${userId}:${documentId}:${branchName}`);
 	activeDocumentId.current = `${userId}:${documentId}:${branchName}`;
+
+	useEffect(() => {
+		if (!hasPendingDraft) return undefined;
+		function warnBeforeUnload(event) {
+			event.preventDefault();
+			event.returnValue = '';
+		}
+		window.addEventListener('beforeunload', warnBeforeUnload);
+		return () => window.removeEventListener('beforeunload', warnBeforeUnload);
+	}, [hasPendingDraft]);
 
 	useEffect(() => {
 		setBranchName(searchParams.get('branch') || 'main');
@@ -1053,6 +1069,18 @@ function DocumentPage() {
 					</>
 				)}
 			</main>
+			{blocker.state === 'blocked' && (
+				<div className="navigation-confirm-backdrop">
+					<section className="panel navigation-confirm" role="alertdialog" aria-modal="true" aria-labelledby="unsaved-navigation-title">
+						<h2 id="unsaved-navigation-title">Leave with unsaved changes?</h2>
+						<p>Your latest edits may not have reached the server. A recovery draft may be available in this browser.</p>
+						<div className="editor-actions">
+							<button className="button-secondary" type="button" onClick={() => blocker.reset()}>Stay on page</button>
+							<button type="button" onClick={() => blocker.proceed()}>Leave page</button>
+						</div>
+					</section>
+				</div>
+			)}
 		</div>
 	);
 }
@@ -1586,18 +1614,18 @@ function CommitDiffViewer({ comparison }) {
 	);
 }
 
+const router = createBrowserRouter(createRoutesFromElements(
+	<>
+		<Route path="/login" element={<AuthForm mode="login" />} />
+		<Route path="/signup" element={<AuthForm mode="signup" />} />
+		<Route path="/projects" element={<ProtectedRoute><ProjectsPage /></ProtectedRoute>} />
+		<Route path="/projects/:projectId" element={<ProtectedRoute><ProjectPage /></ProtectedRoute>} />
+		<Route path="/projects/:projectId/documents/:documentId/branches" element={<ProtectedRoute><BranchesPage /></ProtectedRoute>} />
+		<Route path="/projects/:projectId/documents/:documentId" element={<ProtectedRoute><DocumentPage /></ProtectedRoute>} />
+		<Route path="*" element={<Navigate to="/projects" replace />} />
+	</>,
+));
+
 export default function App() {
-	return (
-		<BrowserRouter>
-			<Routes>
-				<Route path="/login" element={<AuthForm mode="login" />} />
-				<Route path="/signup" element={<AuthForm mode="signup" />} />
-				<Route path="/projects" element={<ProtectedRoute><ProjectsPage /></ProtectedRoute>} />
-				<Route path="/projects/:projectId" element={<ProtectedRoute><ProjectPage /></ProtectedRoute>} />
-				<Route path="/projects/:projectId/documents/:documentId/branches" element={<ProtectedRoute><BranchesPage /></ProtectedRoute>} />
-				<Route path="/projects/:projectId/documents/:documentId" element={<ProtectedRoute><DocumentPage /></ProtectedRoute>} />
-				<Route path="*" element={<Navigate to="/projects" replace />} />
-			</Routes>
-		</BrowserRouter>
-	);
+	return <RouterProvider router={router} />;
 }
