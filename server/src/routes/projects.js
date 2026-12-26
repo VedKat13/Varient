@@ -4,6 +4,9 @@ import {
 	deleteProject,
 	getProject,
 	listProjects,
+	listTrashedProjects,
+	permanentlyDeleteProject,
+	restoreProject,
 	updateProject,
 } from '../controllers/projects.js';
 import { validateUuidParam } from '../lib/requestValidation.js';
@@ -16,6 +19,9 @@ export function createProjectRouter(prisma, authMiddleware) {
 		.all(authMiddleware)
 		.get(listProjects(prisma))
 		.post(createProject(prisma));
+	router.get('/trash', authMiddleware, listTrashedProjects(prisma));
+	router.post('/:projectId/restore', authMiddleware, restoreProject(prisma));
+	router.delete('/:projectId/permanent', authMiddleware, permanentlyDeleteProject(prisma));
 	router.route('/:projectId')
 		.all(authMiddleware)
 		.get(getProject(prisma))

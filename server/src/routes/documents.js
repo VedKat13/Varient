@@ -2,6 +2,7 @@ import { Router } from 'express';
 import {
 	createDocument,
 	createDocumentBranch,
+	archiveDocumentBranch,
 	createDocumentCommit,
 	deleteDocumentBranch,
 	completeDocumentMerge,
@@ -12,11 +13,13 @@ import {
 	getDocumentCommit,
 	listDocumentCommits,
 	listDocumentBranches,
+	listArchivedDocumentBranches,
 	listDocuments,
 	renameDocumentBranch,
 	previewDocumentMerge,
 	restoreDocumentCommitHandler,
 	updateDocumentBranch,
+	restoreArchivedDocumentBranch,
 	updateDocument,
 } from '../controllers/documents.js';
 import { validateUuidParam } from '../lib/requestValidation.js';
@@ -31,10 +34,13 @@ export function createDocumentRouter(prisma, authMiddleware) {
 		.all(authMiddleware)
 		.get(listDocumentBranches(prisma))
 		.post(createDocumentBranch(prisma));
+	router.get('/documents/:documentId/branches/archived', authMiddleware, listArchivedDocumentBranches(prisma));
 	router.route('/documents/:documentId/branches/:branchName')
 		.all(authMiddleware)
 		.get(getDocumentBranch(prisma))
 		.patch(updateDocumentBranch(prisma));
+	router.post('/documents/:documentId/branches/:branchName/archive', authMiddleware, archiveDocumentBranch(prisma));
+	router.post('/documents/:documentId/branches/:branchName/restore', authMiddleware, restoreArchivedDocumentBranch(prisma));
 	router.patch('/documents/:documentId/branches/:branchName/name', authMiddleware, renameDocumentBranch(prisma));
 	router.delete('/documents/:documentId/branches/:branchName', authMiddleware, deleteDocumentBranch(prisma));
 	router.post('/documents/:documentId/merge-preview', authMiddleware, previewDocumentMerge(prisma));

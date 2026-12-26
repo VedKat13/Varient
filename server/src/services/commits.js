@@ -1,10 +1,12 @@
 import { createHash } from 'node:crypto';
-import { diffLines } from 'diff';
+import { diffLines, diffWordsWithSpace } from 'diff';
 import {
 	branchHeadConflictError,
 	branchNotFoundError,
 	commitNotFoundError,
+	emptyCommitError,
 	notFoundError,
+	restoreDirtyDraftError,
 	validationError,
 	versionConflictError,
 } from '../lib/httpError.js';
@@ -34,15 +36,29 @@ export async function createCommit(prisma, ownerId, authorName, documentId, inpu
 		const document = await transaction.document.findFirst({
 			where: {
 				id: documentId,
-				project: { is: { ownerId } },
+				project: { is: { ownerId, trashedAt: null } },
 			},
 		});
 		if (!document) throw notFoundError('Document');
 
 		const branch = await transaction.branch.findFirst({
-			where: { documentId, name: branchName.trim() },
+			where: { documentId, name: branchName.trim(), archivedAt: null },
 		});
 		if (!branch) throw branchNotFoundError(branchName.trim());
+
+		if (branch.updatedAt.getTime() !== expectedUpdatedAt.getTime()) {
+			throw versionConflictError(branchDraftResponse(document, branch));
+		}
+		const hash = createHash('sha256').update(branch.draftContent, 'utf8').digest('hex');
+		if (branch.headCommitId) {
+			const headCommit = await transaction.commit.findFirst({
+				where: { id: branch.headCommitId, branch: { is: { documentId } } },
+				select: { id: true, hash: true },
+			});
+			if (headCommit && headCommit.hash.trim() === hash) {
+				throw emptyCommitError();
+			}
+		}
 
 		const draftUpdates = await transaction.branch.updateManyAndReturn({
 			where: { id: branch.id, updatedAt: expectedUpdatedAt },
@@ -63,7 +79,7 @@ export async function createCommit(prisma, ownerId, authorName, documentId, inpu
 			data: {
 				branchId: branch.id,
 				content: committedBranch.draftContent,
-				hash: createHash('sha256').update(committedBranch.draftContent, 'utf8').digest('hex'),
+				hash,
 				message,
 				authorId: ownerId,
 				authorName,
@@ -78,7 +94,7 @@ export async function createCommit(prisma, ownerId, authorName, documentId, inpu
 		});
 		if (headUpdate.count !== 1) {
 			const latestBranch = await transaction.branch.findFirst({
-				where: { documentId, name: branchName.trim() },
+				where: { documentId, name: branchName.trim(), archivedAt: null },
 			});
 			if (!latestBranch) throw branchNotFoundError(branchName.trim());
 			throw branchHeadConflictError(latestBranch);
@@ -165,6 +181,44 @@ export async function compareCommits(prisma, ownerId, documentId, fromCommitId, 
 	};
 }
 
+export async function compareBranchDraft(prisma, ownerId, documentId, branchNameInput) {
+	const branchName = validateBranchName(branchNameInput);
+	await getOwnedDocument(prisma, ownerId, documentId);
+	const branch = await prisma.branch.findFirst({
+		where: { documentId, name: branchName, archivedAt: null },
+	});
+	if (!branch) throw branchNotFoundError(branchName);
+
+	const headCommit = branch.headCommitId
+		? await findDocumentCommit(prisma, documentId, branch.headCommitId)
+		: null;
+	if (branch.headCommitId && !headCommit) throw commitNotFoundError();
+
+	const fromContent = headCommit ? headCommit.content : '';
+	return {
+		from: headCommit
+			? commitMetadata(headCommit)
+			: {
+				id: null,
+				hash: '',
+				message: 'Empty branch',
+				authorName: '',
+				createdAt: branch.createdAt,
+				branchName: branch.name,
+			},
+		to: {
+			id: null,
+			hash: '',
+			message: 'Current saved draft',
+			authorName: '',
+			createdAt: branch.updatedAt,
+			branchName: branch.name,
+			isDraft: true,
+		},
+		...createLineDiff(fromContent, branch.draftContent),
+	};
+}
+
 export function createLineDiff(fromContent, toContent) {
 	const changes = diffLines(fromContent, toContent);
 	const parts = changes.map((change) => ({
@@ -173,11 +227,110 @@ export function createLineDiff(fromContent, toContent) {
 		removed: Boolean(change.removed),
 		count: change.count,
 	}));
+	const rows = buildDiffRows(parts);
 	return {
 		parts,
+		rows,
 		addedLines: parts.reduce((total, part) => total + (part.added ? part.count : 0), 0),
 		removedLines: parts.reduce((total, part) => total + (part.removed ? part.count : 0), 0),
 	};
+}
+
+function splitPartLines(value) {
+	const matches = value.match(/[^\n]*\n|[^\n]+$/g) ?? [];
+	return matches.map((line) => line.replace(/\n$/, ''));
+}
+
+function buildWordTokens(leftText, rightText) {
+	const changes = diffWordsWithSpace(leftText, rightText);
+	const leftTokens = [];
+	const rightTokens = [];
+	for (const change of changes) {
+		if (change.removed) {
+			leftTokens.push({ value: change.value, kind: 'removed' });
+		} else if (change.added) {
+			rightTokens.push({ value: change.value, kind: 'added' });
+		} else {
+			leftTokens.push({ value: change.value, kind: 'equal' });
+			rightTokens.push({ value: change.value, kind: 'equal' });
+		}
+	}
+	return { leftTokens, rightTokens };
+}
+
+function buildDiffRows(parts) {
+	const rows = [];
+	let oldLine = 1;
+	let newLine = 1;
+	let index = 0;
+
+	while (index < parts.length) {
+		const part = parts[index];
+		if (!part.added && !part.removed) {
+			for (const line of splitPartLines(part.value)) {
+				rows.push({
+					type: 'equal',
+					oldLine,
+					newLine,
+					leftText: line,
+					rightText: line,
+				});
+				oldLine += 1;
+				newLine += 1;
+			}
+			index += 1;
+			continue;
+		}
+
+		const removedLines = [];
+		const addedLines = [];
+		while (index < parts.length && (parts[index].removed || parts[index].added)) {
+			const lines = splitPartLines(parts[index].value);
+			if (parts[index].removed) removedLines.push(...lines);
+			else addedLines.push(...lines);
+			index += 1;
+		}
+
+		const pairedCount = Math.min(removedLines.length, addedLines.length);
+		for (let i = 0; i < pairedCount; i += 1) {
+			const leftText = removedLines[i];
+			const rightText = addedLines[i];
+			const { leftTokens, rightTokens } = buildWordTokens(leftText, rightText);
+			rows.push({
+				type: 'replace',
+				oldLine,
+				newLine,
+				leftText,
+				rightText,
+				leftTokens,
+				rightTokens,
+			});
+			oldLine += 1;
+			newLine += 1;
+		}
+		for (let i = pairedCount; i < removedLines.length; i += 1) {
+			rows.push({
+				type: 'remove',
+				oldLine,
+				newLine: null,
+				leftText: removedLines[i],
+				rightText: null,
+			});
+			oldLine += 1;
+		}
+		for (let i = pairedCount; i < addedLines.length; i += 1) {
+			rows.push({
+				type: 'add',
+				oldLine: null,
+				newLine,
+				leftText: null,
+				rightText: addedLines[i],
+			});
+			newLine += 1;
+		}
+	}
+
+	return rows;
 }
 
 export async function restoreCommit(prisma, ownerId, authorName, documentId, commitId, input) {
@@ -193,7 +346,7 @@ export async function restoreCommit(prisma, ownerId, authorName, documentId, com
 	return prisma.$transaction(async (transaction) => {
 		const document = await getOwnedDocument(transaction, ownerId, documentId);
 		const branch = await transaction.branch.findFirst({
-			where: { documentId, name: branchName },
+			where: { documentId, name: branchName, archivedAt: null },
 		});
 		if (!branch) throw branchNotFoundError(branchName);
 
@@ -201,6 +354,20 @@ export async function restoreCommit(prisma, ownerId, authorName, documentId, com
 			where: { id: commitId, branch: { is: { documentId } } },
 		});
 		if (!sourceCommit) throw commitNotFoundError();
+
+		if (branch.updatedAt.getTime() !== expectedUpdatedAt.getTime()) {
+			throw versionConflictError(branchDraftResponse(document, branch));
+		}
+		const headCommit = branch.headCommitId
+			? await transaction.commit.findFirst({
+				where: { id: branch.headCommitId, branch: { is: { documentId } } },
+				select: { id: true, content: true, hash: true },
+			})
+			: null;
+		const headContent = headCommit ? headCommit.content : '';
+		if (branch.draftContent !== headContent) {
+			throw restoreDirtyDraftError(branch.name, branch.headCommitId);
+		}
 
 		const draftUpdates = await transaction.branch.updateManyAndReturn({
 			where: { id: branch.id, updatedAt: expectedUpdatedAt },
@@ -235,7 +402,7 @@ export async function restoreCommit(prisma, ownerId, authorName, documentId, com
 		});
 		if (headUpdate.count !== 1) {
 			const latestBranch = await transaction.branch.findFirst({
-				where: { documentId, name: branchName },
+				where: { documentId, name: branchName, archivedAt: null },
 			});
 			if (!latestBranch) throw branchNotFoundError(branchName);
 			throw branchHeadConflictError(latestBranch);
@@ -251,13 +418,13 @@ export async function restoreCommit(prisma, ownerId, authorName, documentId, com
 				},
 			});
 			if (updatedDocuments.length !== 1) {
-				const latestDocument = await getOwnedDocument(transaction, ownerId, documentId);
+				const currentDocument = await getOwnedDocument(transaction, ownerId, documentId);
 				throw versionConflictError({
-					id: latestDocument.id,
-					projectId: latestDocument.projectId,
-					name: latestDocument.name,
-					content: latestDocument.draftContent,
-					updatedAt: latestDocument.updatedAt,
+					id: currentDocument.id,
+					projectId: currentDocument.projectId,
+					name: currentDocument.name,
+					content: currentDocument.draftContent,
+					updatedAt: currentDocument.updatedAt,
 				});
 			}
 			latestDocument = updatedDocuments[0];
@@ -274,7 +441,7 @@ export async function restoreCommit(prisma, ownerId, authorName, documentId, com
 
 async function getOwnedDocument(prisma, ownerId, documentId) {
 	const document = await prisma.document.findFirst({
-		where: { id: documentId, project: { is: { ownerId } } },
+		where: { id: documentId, project: { is: { ownerId, trashedAt: null } } },
 	});
 	if (!document) throw notFoundError('Document');
 	return document;
@@ -327,5 +494,6 @@ function branchDraftResponse(document, branch) {
 		branchName: branch.name,
 		updatedAt: branch.updatedAt,
 		documentUpdatedAt: document.updatedAt,
+		headCommitId: branch.headCommitId,
 	};
 }

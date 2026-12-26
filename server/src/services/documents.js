@@ -120,7 +120,7 @@ export async function deleteDocument(prisma, ownerId, documentId) {
 
 async function getOwnedProject(prisma, ownerId, projectId) {
 	const project = await prisma.project.findFirst({
-		where: { id: projectId, ownerId },
+		where: { id: projectId, ownerId, trashedAt: null },
 		select: { id: true },
 	});
 	if (!project) throw notFoundError('Project');
@@ -131,7 +131,7 @@ function findOwnedDocument(prisma, ownerId, documentId, select) {
 	return prisma.document.findFirst({
 		where: {
 			id: documentId,
-			project: { is: { ownerId } },
+			project: { is: { ownerId, trashedAt: null } },
 		},
 		...(select ? { select } : {}),
 	});

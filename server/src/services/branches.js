@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {
 	branchInUseError,
 	branchNotFoundError,
@@ -14,9 +15,17 @@ import {
 } from '../lib/requestValidation.js';
 
 export async function listBranches(prisma, ownerId, documentId) {
+	return readBranches(prisma, ownerId, documentId, null);
+}
+
+export async function listArchivedBranches(prisma, ownerId, documentId) {
+	return readBranches(prisma, ownerId, documentId, { not: null });
+}
+
+async function readBranches(prisma, ownerId, documentId, archivedAt) {
 	await getOwnedDocument(prisma, ownerId, documentId);
 	const branches = await prisma.branch.findMany({
-		where: { documentId },
+		where: { documentId, archivedAt },
 		orderBy: { createdAt: 'asc' },
 		include: {
 			headCommit: {
@@ -43,12 +52,35 @@ export async function listBranches(prisma, ownerId, documentId) {
 		},
 	});
 
-	return branches.map(({ draftContent, ...branch }) => branch);
+	return branches.map(({ draftContent, ...branch }) => ({
+		...branch,
+		hasUncommittedChanges: hasUncommittedDraft(draftContent, branch.headCommit?.hash),
+	}));
+}
+
+export async function archiveBranch(prisma, ownerId, documentId, branchName) {
+	await getOwnedDocument(prisma, ownerId, documentId);
+	const branch = await prisma.branch.findFirst({ where: { documentId, name: branchName, archivedAt: null } });
+	if (!branch) throw branchNotFoundError(branchName);
+	if (branch.name === 'main') throw validationError('The main branch cannot be archived.');
+	return prisma.branch.update({ where: { id: branch.id }, data: { archivedAt: new Date() } });
+}
+
+export async function restoreArchivedBranch(prisma, ownerId, documentId, branchName) {
+	await getOwnedDocument(prisma, ownerId, documentId);
+	const branch = await prisma.branch.findFirst({
+		where: { documentId, name: branchName, archivedAt: { not: null } },
+	});
+	if (!branch) throw branchNotFoundError(branchName);
+	return prisma.branch.update({ where: { id: branch.id }, data: { archivedAt: null } });
 }
 
 export async function getBranchDraft(prisma, ownerId, documentId, branchName) {
 	const document = await getOwnedDocument(prisma, ownerId, documentId);
-	const branch = await prisma.branch.findFirst({ where: { documentId, name: branchName } });
+	const branch = await prisma.branch.findFirst({
+		where: { documentId, name: branchName, archivedAt: null },
+		include: { headCommit: { select: { hash: true } } },
+	});
 	if (!branch) throw branchNotFoundError(branchName);
 	return branchDraftResponse(document, branch);
 }
@@ -69,7 +101,7 @@ export async function createBranch(prisma, ownerId, documentId, input) {
 			await getOwnedDocument(transaction, ownerId, documentId);
 			const sourceBranch = sourceBranchName
 				? await transaction.branch.findFirst({
-					where: { documentId, name: sourceBranchName },
+					where: { documentId, name: sourceBranchName, archivedAt: null },
 					select: { id: true, headCommitId: true },
 				})
 				: null;
@@ -134,7 +166,7 @@ export async function updateBranchDraft(prisma, ownerId, documentId, branchName,
 
 	return prisma.$transaction(async (transaction) => {
 		const document = await getOwnedDocument(transaction, ownerId, documentId);
-		const branch = await transaction.branch.findFirst({ where: { documentId, name: branchName } });
+		const branch = await transaction.branch.findFirst({ where: { documentId, name: branchName, archivedAt: null } });
 		if (!branch) throw branchNotFoundError(branchName);
 
 		const updatedBranches = await transaction.branch.updateManyAndReturn({
@@ -171,7 +203,13 @@ export async function updateBranchDraft(prisma, ownerId, documentId, branchName,
 			}
 			latestDocument = updatedDocuments[0];
 		}
-		return branchDraftResponse(latestDocument, updatedBranches[0]);
+		const headCommit = updatedBranches[0].headCommitId
+			? await transaction.commit.findFirst({
+				where: { id: updatedBranches[0].headCommitId, branch: { is: { documentId } } },
+				select: { hash: true },
+			})
+			: null;
+		return branchDraftResponse(latestDocument, { ...updatedBranches[0], headCommit });
 	});
 }
 
@@ -182,7 +220,7 @@ export async function renameBranch(prisma, ownerId, documentId, branchName, inpu
 	if (name.toLowerCase() === 'main') throw validationError('The main branch cannot be renamed.');
 
 	const document = await getOwnedDocument(prisma, ownerId, documentId);
-	const branch = await prisma.branch.findFirst({ where: { documentId, name: branchName } });
+	const branch = await prisma.branch.findFirst({ where: { documentId, name: branchName, archivedAt: null } });
 	if (!branch) throw branchNotFoundError(branchName);
 	if (branch.name === 'main') throw validationError('The main branch cannot be renamed.');
 
@@ -200,7 +238,7 @@ export async function renameBranch(prisma, ownerId, documentId, branchName, inpu
 export async function deleteBranch(prisma, ownerId, documentId, branchName) {
 	return prisma.$transaction(async (transaction) => {
 		await getOwnedDocument(transaction, ownerId, documentId);
-		const branch = await transaction.branch.findFirst({ where: { documentId, name: branchName } });
+		const branch = await transaction.branch.findFirst({ where: { documentId, name: branchName, archivedAt: null } });
 		if (!branch) throw branchNotFoundError(branchName);
 		if (branch.name === 'main') throw validationError('The main branch cannot be deleted.');
 
@@ -260,7 +298,7 @@ async function isCommitReachableFromBranch(prisma, documentId, branch, targetCom
 
 async function getOwnedDocument(prisma, ownerId, documentId) {
 	const document = await prisma.document.findFirst({
-		where: { id: documentId, project: { is: { ownerId } } },
+		where: { id: documentId, project: { is: { ownerId, trashedAt: null } } },
 	});
 	if (!document) throw notFoundError('Document');
 	return document;
@@ -276,7 +314,15 @@ function branchDraftResponse(document, branch) {
 		updatedAt: branch.updatedAt,
 		documentUpdatedAt: document.updatedAt,
 		headCommitId: branch.headCommitId,
+		...(branch.headCommit !== undefined
+			? { hasUncommittedChanges: hasUncommittedDraft(branch.draftContent, branch.headCommit?.hash) }
+			: {}),
 	};
+}
+
+function hasUncommittedDraft(draftContent, headHash) {
+	if (!headHash) return draftContent !== '';
+	return createHash('sha256').update(draftContent, 'utf8').digest('hex') !== headHash.trim();
 }
 
 function validateBranchName(value, { allowMain = false } = {}) {

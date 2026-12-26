@@ -1,6 +1,7 @@
 import * as documents from '../services/documents.js';
 import {
 	createCommit as commitDraft,
+	compareBranchDraft as compareDocumentDraft,
 	compareCommits as compareDocumentCommits,
 	getCommit as readCommit,
 	listCommits as readCommits,
@@ -93,13 +94,20 @@ export function getDocumentCommit(prisma) {
 
 export function compareDocumentVersions(prisma) {
 	return async (request, response) => {
-		const result = await compareDocumentCommits(
-			prisma,
-			request.user.id,
-			request.params.documentId,
-			request.query.fromCommitId,
-			request.query.toCommitId,
-		);
+		const result = request.query.toDraft === 'true'
+			? await compareDocumentDraft(
+				prisma,
+				request.user.id,
+				request.params.documentId,
+				request.query.branchName,
+			)
+			: await compareDocumentCommits(
+				prisma,
+				request.user.id,
+				request.params.documentId,
+				request.query.fromCommitId,
+				request.query.toCommitId,
+			);
 		response.json({ comparison: result });
 	};
 }
@@ -131,6 +139,31 @@ export function listDocumentBranches(prisma) {
 			request.params.documentId,
 		);
 		response.json({ branches: result });
+	};
+}
+
+export function listArchivedDocumentBranches(prisma) {
+	return async (request, response) => {
+		const result = await branches.listArchivedBranches(prisma, request.user.id, request.params.documentId);
+		response.json({ branches: result });
+	};
+}
+
+export function archiveDocumentBranch(prisma) {
+	return async (request, response) => {
+		const branch = await branches.archiveBranch(
+			prisma, request.user.id, request.params.documentId, request.params.branchName,
+		);
+		response.json({ branch });
+	};
+}
+
+export function restoreArchivedDocumentBranch(prisma) {
+	return async (request, response) => {
+		const branch = await branches.restoreArchivedBranch(
+			prisma, request.user.id, request.params.documentId, request.params.branchName,
+		);
+		response.json({ branch });
 	};
 }
 

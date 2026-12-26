@@ -146,10 +146,14 @@ function createMergePreview(target, source, graph) {
 				resolution: { baseCommitIds: [], unrelatedHistories: true, degraded: false },
 				automaticMerge: { clean: false, tooLarge: false, regions: [], content: null },
 			};
+	const targetPreview = branchPreview(target, graph);
+	const sourcePreview = branchPreview(source, graph);
 	return {
 		status,
-		target: branchPreview(target, graph),
-		source: branchPreview(source, graph),
+		target: targetPreview,
+		source: sourcePreview,
+		targetDirty: targetPreview.dirty,
+		sourceDirty: sourcePreview.dirty,
 		baseCommitIds: base.baseCommitIds,
 		unrelatedHistories: base.unrelatedHistories,
 		degradedBase: base.degraded,
@@ -188,15 +192,15 @@ function splitContentLines(content) {
 
 async function loadMergeState(prisma, ownerId, documentId, options) {
 	const document = await prisma.document.findFirst({
-		where: { id: documentId, project: { is: { ownerId } } },
+		where: { id: documentId, project: { is: { ownerId, trashedAt: null } } },
 	});
 	if (!document) throw notFoundError('Document');
 	if (options.sourceBranchName === options.targetBranchName) {
 		throw validationError('Source and target branches must be different.');
 	}
 	const [target, source, branches] = await Promise.all([
-		prisma.branch.findFirst({ where: { documentId, name: options.targetBranchName } }),
-		prisma.branch.findFirst({ where: { documentId, name: options.sourceBranchName } }),
+		prisma.branch.findFirst({ where: { documentId, name: options.targetBranchName, archivedAt: null } }),
+		prisma.branch.findFirst({ where: { documentId, name: options.sourceBranchName, archivedAt: null } }),
 		prisma.branch.findMany({ where: { documentId }, select: { id: true } }),
 	]);
 	if (!target) throw branchNotFoundError(options.targetBranchName);
@@ -319,9 +323,13 @@ function invalidHistoryError(message) {
 	return new HttpError(409, 'MERGE_HISTORY_INVALID', message);
 }
 
+function isBranchDraftDirty(branch, graph) {
+	const headContent = branch.headCommitId ? graph.get(branch.headCommitId)?.content : '';
+	return headContent === undefined || headContent !== branch.draftContent;
+}
+
 function assertTargetDraftClean(target, graph) {
-	const headContent = target.headCommitId ? graph.get(target.headCommitId)?.content : '';
-	if (headContent === undefined || headContent !== target.draftContent) {
+	if (isBranchDraftDirty(target, graph)) {
 		throw new HttpError(
 			409,
 			'MERGE_TARGET_DIRTY',
@@ -337,6 +345,7 @@ function branchPreview(branch, graph) {
 		name: branch.name,
 		headCommitId: branch.headCommitId,
 		headHash: branch.headCommitId ? graph.get(branch.headCommitId)?.hash ?? null : null,
+		dirty: isBranchDraftDirty(branch, graph),
 		updatedAt: branch.updatedAt,
 	};
 }

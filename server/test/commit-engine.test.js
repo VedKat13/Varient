@@ -66,6 +66,7 @@ test('links later commits to the previous branch head as first parent', async ()
 		documentId,
 		{ message: 'First', expectedUpdatedAt: prisma.state.branch.updatedAt.toISOString() },
 	);
+	prisma.state.branch.draftContent = 'updated draft body';
 	const second = await createCommit(
 		prisma.client,
 		userId,
@@ -76,6 +77,32 @@ test('links later commits to the previous branch head as first parent', async ()
 
 	assert.equal(second.commit.firstParentId, first.commit.id);
 	assert.equal(prisma.state.branch.headCommitId, second.commit.id);
+});
+
+test('rejects commits whose draft content matches the branch head commit', async () => {
+	const prisma = createTransactionalPrisma();
+	const initialUpdatedAt = prisma.state.branch.updatedAt.toISOString();
+	const first = await createCommit(
+		prisma.client,
+		userId,
+		'Author',
+		documentId,
+		{ message: 'First', expectedUpdatedAt: initialUpdatedAt },
+	);
+
+	await assert.rejects(
+		createCommit(
+			prisma.client,
+			userId,
+			'Author',
+			documentId,
+			{ message: 'Duplicate', expectedUpdatedAt: first.document.updatedAt.toISOString() },
+		),
+		(error) => error.code === 'EMPTY_COMMIT' && error.status === 409,
+	);
+	assert.equal(prisma.state.commits.length, 2);
+	assert.equal(prisma.state.branch.headCommitId, first.commit.id);
+	assert.equal(prisma.state.branch.updatedAt.toISOString(), first.document.updatedAt.toISOString());
 });
 
 test('rolls back the snapshot and branch version if head compare-and-swap fails', async () => {
@@ -149,25 +176,63 @@ test('committing one branch leaves another branch draft and head unchanged', asy
 test('line diff handles identical and empty snapshots', () => {
 	assert.deepEqual(createLineDiff('same\n', 'same\n'), {
 		parts: [{ value: 'same\n', added: false, removed: false, count: 1 }],
+		rows: [{ type: 'equal', oldLine: 1, newLine: 1, leftText: 'same', rightText: 'same' }],
 		addedLines: 0,
 		removedLines: 0,
 	});
 	assert.deepEqual(createLineDiff('', ''), {
 		parts: [],
+		rows: [],
 		addedLines: 0,
 		removedLines: 0,
 	});
+});
+
+test('line diff produces word-level tokens inside paired replacement lines', () => {
+	const diff = createLineDiff(
+		'The study looks at how writers revise.\nSecond line.\n',
+		'The study looks at how authors revise.\nSecond line.\n',
+	);
+	assert.equal(diff.rows.length, 2);
+	assert.equal(diff.rows[0].type, 'replace');
+	assert.equal(diff.rows[0].oldLine, 1);
+	assert.equal(diff.rows[0].newLine, 1);
+	assert.deepEqual(
+		diff.rows[0].leftTokens.filter((t) => t.kind === 'removed'),
+		[{ value: 'writers', kind: 'removed' }],
+	);
+	assert.deepEqual(
+		diff.rows[0].rightTokens.filter((t) => t.kind === 'added'),
+		[{ value: 'authors', kind: 'added' }],
+	);
+	assert.equal(diff.rows[1].type, 'equal');
+	assert.equal(diff.rows[1].oldLine, 2);
+	assert.equal(diff.rows[1].newLine, 2);
+});
+
+test('line diff pairs uneven replacement blocks cleanly', () => {
+	const diff = createLineDiff('a\nold1\n', 'a\nnew1\nnew2\n');
+	assert.deepEqual(diff.rows.map((r) => r.type), ['equal', 'replace', 'add']);
+	assert.equal(diff.rows[2].oldLine, null);
+	assert.equal(diff.rows[2].newLine, 3);
+	assert.equal(diff.rows[2].rightText, 'new2');
 });
 
 test('line diff reports insertions and deletions', () => {
 	const inserted = createLineDiff('first\nlast\n', 'first\nmiddle\nlast\n');
 	assert.equal(inserted.addedLines, 1);
 	assert.equal(inserted.removedLines, 0);
+	assert.deepEqual(inserted.rows.map((row) => row.type), ['equal', 'add', 'equal']);
+	assert.equal(inserted.rows[1].oldLine, null);
+	assert.equal(inserted.rows[1].newLine, 2);
 	assert.deepEqual(inserted.parts.filter(({ added }) => added).map(({ value }) => value), ['middle\n']);
 
 	const deleted = createLineDiff('first\nmiddle\nlast\n', 'first\nlast\n');
 	assert.equal(deleted.addedLines, 0);
 	assert.equal(deleted.removedLines, 1);
+	assert.deepEqual(deleted.rows.map((row) => row.type), ['equal', 'remove', 'equal']);
+	assert.equal(deleted.rows[1].oldLine, 2);
+	assert.equal(deleted.rows[1].newLine, null);
 	assert.deepEqual(deleted.parts.filter(({ removed }) => removed).map(({ value }) => value), ['middle\n']);
 });
 
@@ -255,6 +320,9 @@ function createTransactionalPrisma({ rejectHeadUpdate = false } = {}) {
 			},
 		},
 		commit: {
+			async findFirst({ where }) {
+				return state.commits.find((commit) => commit.id === where.id) ?? null;
+			},
 			async create({ data }) {
 				const commit = { id: `commit-${state.commits.length}`, ...data };
 				state.commits.push(commit);

@@ -177,17 +177,26 @@ test('PATCH /api/v1/documents/:documentId requires an ISO expectedUpdatedAt vers
 });
 
 test('POST /api/v1/documents/:documentId/commits snapshots and advances the main branch', async () => {
-	const expectedUpdatedAt = store.documents.find(({ id }) => id === documentId).updatedAt.toISOString();
+	const initialUpdatedAt = store.documents.find(({ id }) => id === documentId).updatedAt.toISOString();
+	const draftResponse = await request(`/api/v1/documents/${documentId}/branches/main`, {
+		method: 'PATCH',
+		userId: userOne,
+		body: { content: 'second draft', expectedUpdatedAt: initialUpdatedAt },
+	});
+	assert.equal(draftResponse.status, 200);
+	const { document: savedDraft } = await draftResponse.json();
+	assert.equal(savedDraft.hasUncommittedChanges, true);
+
 	const response = await request(`/api/v1/documents/${documentId}/commits`, {
 		method: 'POST',
 		userId: userOne,
-		body: { message: 'Save draft', expectedUpdatedAt },
+		body: { message: 'Save draft', expectedUpdatedAt: savedDraft.updatedAt },
 	});
 
 	assert.equal(response.status, 201);
 	const { commit, branch, document } = await response.json();
-	assert.equal(commit.content, 'first draft');
-	assert.equal(commit.hash, 'b500263e8e0ccbe3979fa5b5d093ace4bfcb7c55fbd5d50cfd6d32726830efaf');
+	assert.equal(commit.content, 'second draft');
+	assert.equal(commit.hash, '1ce9e32decef149ee133b06654372c1a59776e453cdb1da5835434d81b9bae6e');
 	assert.equal(commit.message, 'Save draft');
 	assert.equal(commit.authorId, userOne);
 	assert.equal(commit.authorName, 'Test Author');
@@ -195,7 +204,65 @@ test('POST /api/v1/documents/:documentId/commits snapshots and advances the main
 	assert.equal(commit.secondParentId, null);
 	assert.equal(branch.name, 'main');
 	assert.equal(branch.headCommitId, commit.id);
-	assert.notEqual(document.updatedAt, expectedUpdatedAt);
+	assert.notEqual(document.updatedAt, savedDraft.updatedAt);
+});
+
+test('POST /api/v1/documents/:documentId/commits rejects commits with no changes', async () => {
+	const expectedUpdatedAt = store.documents.find(({ id }) => id === documentId).updatedAt.toISOString();
+	const response = await request(`/api/v1/documents/${documentId}/commits`, {
+		method: 'POST',
+		userId: userOne,
+		body: { message: 'No changes', expectedUpdatedAt },
+	});
+	assert.equal(response.status, 409);
+	assert.equal((await response.json()).error.code, 'EMPTY_COMMIT');
+	assert.equal(store.commits.length, 3);
+	assert.equal(store.branches.find(({ name }) => name === 'main').headCommitId, initialCommitId);
+	assert.equal(store.branches.find(({ name }) => name === 'main').updatedAt.toISOString(), expectedUpdatedAt);
+});
+
+test('POST restore blocks overwriting uncommitted draft changes and exposes hasUncommittedChanges', async () => {
+	const initialUpdatedAt = store.documents.find(({ id }) => id === documentId).updatedAt.toISOString();
+	let branchList = await request(`/api/v1/documents/${documentId}/branches`, { userId: userOne });
+	assert.equal((await branchList.json()).branches[0].hasUncommittedChanges, false);
+
+	const draftResponse = await request(`/api/v1/documents/${documentId}/branches/main`, {
+		method: 'PATCH',
+		userId: userOne,
+		body: { content: 'uncommitted draft', expectedUpdatedAt: initialUpdatedAt },
+	});
+	assert.equal(draftResponse.status, 200);
+	const { document: savedDraft } = await draftResponse.json();
+	assert.equal(savedDraft.hasUncommittedChanges, true);
+
+	branchList = await request(`/api/v1/documents/${documentId}/branches`, { userId: userOne });
+	assert.equal((await branchList.json()).branches[0].hasUncommittedChanges, true);
+
+	const blockedRestore = await request(`/api/v1/documents/${documentId}/commits/${earlierCommitId}/restore`, {
+		method: 'POST',
+		userId: userOne,
+		body: { expectedUpdatedAt: savedDraft.updatedAt },
+	});
+	assert.equal(blockedRestore.status, 409);
+	assert.equal((await blockedRestore.json()).error.code, 'RESTORE_DIRTY_DRAFT');
+	assert.equal(store.branches.find(({ name }) => name === 'main').draftContent, 'uncommitted draft');
+	assert.equal(store.commits.length, 3);
+
+	const commitResponse = await request(`/api/v1/documents/${documentId}/commits`, {
+		method: 'POST',
+		userId: userOne,
+		body: { message: 'Save before restore', expectedUpdatedAt: savedDraft.updatedAt },
+	});
+	assert.equal(commitResponse.status, 201);
+	const { document: committed } = await commitResponse.json();
+
+	const allowedRestore = await request(`/api/v1/documents/${documentId}/commits/${earlierCommitId}/restore`, {
+		method: 'POST',
+		userId: userOne,
+		body: { expectedUpdatedAt: committed.updatedAt },
+	});
+	assert.equal(allowedRestore.status, 201);
+	assert.equal((await allowedRestore.json()).document.content, 'older content');
 });
 
 test('GET commit history and snapshot endpoints expose only owned document commits', async () => {
@@ -240,6 +307,9 @@ test('GET compare endpoint compares owned document commits and validates ownersh
 	assert.equal(comparison.to.id, initialCommitId);
 	assert.equal(comparison.addedLines, 1);
 	assert.equal(comparison.removedLines, 1);
+	assert.equal(comparison.rows[0].type, 'replace');
+	assert.ok(Array.isArray(comparison.rows[0].leftTokens));
+	assert.ok(Array.isArray(comparison.rows[0].rightTokens));
 	assert.deepEqual(
 		comparison.parts.filter(({ added, removed }) => added || removed)
 			.map(({ value, added, removed }) => ({ value, added, removed })),
@@ -259,6 +329,54 @@ test('GET compare endpoint compares owned document commits and validates ownersh
 		fromCommitId: earlierCommitId,
 	})}`, { userId: userOne });
 	assert.equal(response.status, 400);
+});
+
+test('GET compare endpoint supports toDraft=true for changes since last commit', async () => {
+	const clean = await request(
+		`/api/v1/documents/${documentId}/compare?${new URLSearchParams({ toDraft: 'true', branchName: 'main' })}`,
+		{ userId: userOne },
+	);
+	assert.equal(clean.status, 200);
+	const { comparison: cleanComparison } = await clean.json();
+	assert.equal(cleanComparison.from.id, initialCommitId);
+	assert.equal(cleanComparison.to.isDraft, true);
+	assert.equal(cleanComparison.addedLines, 0);
+	assert.equal(cleanComparison.removedLines, 0);
+
+	const initialUpdatedAt = store.documents.find(({ id }) => id === documentId).updatedAt.toISOString();
+	await request(`/api/v1/documents/${documentId}/branches/main`, {
+		method: 'PATCH',
+		userId: userOne,
+		body: { content: 'revised draft\nnew line', expectedUpdatedAt: initialUpdatedAt },
+	});
+
+	const dirty = await request(
+		`/api/v1/documents/${documentId}/compare?${new URLSearchParams({ toDraft: 'true', branchName: 'main' })}`,
+		{ userId: userOne },
+	);
+	assert.equal(dirty.status, 200);
+	const { comparison: dirtyComparison } = await dirty.json();
+	assert.equal(dirtyComparison.to.isDraft, true);
+	assert.equal(dirtyComparison.addedLines, 2);
+	assert.equal(dirtyComparison.removedLines, 1);
+	assert.equal(dirtyComparison.parts.some((p) => p.added && p.value.includes('new line')), true);
+	assert.equal(dirtyComparison.rows[0].type, 'replace');
+	assert.ok(Array.isArray(dirtyComparison.rows[0].leftTokens));
+	assert.ok(Array.isArray(dirtyComparison.rows[0].rightTokens));
+	assert.ok(dirtyComparison.rows[0].leftTokens.some((token) => token.kind === 'removed'));
+	assert.ok(dirtyComparison.rows[0].rightTokens.some((token) => token.kind === 'added'));
+
+	const missingBranch = await request(
+		`/api/v1/documents/${documentId}/compare?${new URLSearchParams({ toDraft: 'true', branchName: 'does-not-exist' })}`,
+		{ userId: userOne },
+	);
+	assert.equal(missingBranch.status, 404);
+
+	const unauthorized = await request(
+		`/api/v1/documents/${documentId}/compare?${new URLSearchParams({ toDraft: 'true', branchName: 'main' })}`,
+		{ userId: userTwo },
+	);
+	assert.equal(unauthorized.status, 404);
 });
 
 test('POST restore creates a new commit from a previous snapshot', async () => {
@@ -302,7 +420,7 @@ test('POST restore rejects stale drafts and snapshots from other users', async (
 	assert.equal(store.commits.length, 3);
 });
 
-test('DELETE /api/v1/projects/:projectId deletes owned project and cascades documents', async () => {
+test('DELETE /api/v1/projects/:projectId moves an owned project to trash', async () => {
 	let response = await request(`/api/v1/projects/${projectId}`, {
 		method: 'DELETE',
 		userId: userTwo,
@@ -311,6 +429,43 @@ test('DELETE /api/v1/projects/:projectId deletes owned project and cascades docu
 	assert.equal(store.projects.length, 2);
 
 	response = await request(`/api/v1/projects/${projectId}`, {
+		method: 'DELETE',
+		userId: userOne,
+	});
+	assert.equal(response.status, 204);
+	assert.equal(store.projects.some(({ id }) => id === projectId), true);
+	assert.ok(store.projects.find(({ id }) => id === projectId).trashedAt instanceof Date);
+	assert.equal(store.documents.some(({ id }) => id === documentId), true);
+	response = await request('/api/v1/projects/trash', { userId: userOne });
+	assert.equal(response.status, 200);
+	const trashedProject = (await response.json()).projects.find(({ id }) => id === projectId);
+	assert.ok(trashedProject);
+	assert.equal(
+		new Date(trashedProject.deleteAt).getTime() - new Date(trashedProject.trashedAt).getTime(),
+		30 * 24 * 60 * 60 * 1000,
+	);
+	response = await request(`/api/v1/projects/${projectId}/restore`, { method: 'POST', userId: userOne });
+	assert.equal(response.status, 200);
+	assert.equal((await response.json()).project.trashedAt, null);
+});
+
+test('DELETE /api/v1/projects/:projectId/permanent only deletes a trashed project owned by the caller', async () => {
+	let response = await request(`/api/v1/projects/${projectId}/permanent`, {
+		method: 'DELETE',
+		userId: userOne,
+	});
+	assert.equal(response.status, 404);
+	assert.equal(store.projects.some(({ id }) => id === projectId), true);
+
+	await request(`/api/v1/projects/${projectId}`, { method: 'DELETE', userId: userOne });
+	response = await request(`/api/v1/projects/${projectId}/permanent`, {
+		method: 'DELETE',
+		userId: userTwo,
+	});
+	assert.equal(response.status, 404);
+	assert.equal(store.projects.some(({ id }) => id === projectId), true);
+
+	response = await request(`/api/v1/projects/${projectId}/permanent`, {
 		method: 'DELETE',
 		userId: userOne,
 	});
@@ -581,6 +736,9 @@ test('branching from a branch commit keeps that commit as head and comparisons c
 	assert.equal(comparison.to.branchName, 'feature');
 	assert.equal(comparison.addedLines, 1);
 	assert.equal(comparison.removedLines, 1);
+	assert.equal(comparison.rows[0].type, 'replace');
+	assert.ok(Array.isArray(comparison.rows[0].leftTokens));
+	assert.ok(Array.isArray(comparison.rows[0].rightTokens));
 });
 
 test('merge preview and completion endpoints require owned branches and reject an already-merged source', async () => {
@@ -758,7 +916,16 @@ function createMemoryPrisma() {
 	const commits = [];
 	const projectMatches = (project, where = {}) =>
 		(!where.id || project.id === where.id)
-		&& (!where.ownerId || project.ownerId === where.ownerId);
+		&& (!where.ownerId || project.ownerId === where.ownerId)
+		&& (where.trashedAt === undefined
+			? true
+			: where.trashedAt === null
+				? project.trashedAt == null
+				: where.trashedAt.not === null
+					? Boolean(project.trashedAt)
+					: where.trashedAt.lt
+						? project.trashedAt != null && project.trashedAt < where.trashedAt.lt
+						: Boolean(project.trashedAt));
 
 	const prisma = {
 		async $transaction(callback) {
@@ -791,8 +958,20 @@ function createMemoryPrisma() {
 			async delete({ where }) {
 				const index = projects.findIndex((entry) => entry.id === where.id);
 				projects.splice(index, 1);
+				const projectDocuments = new Set(
+					documents.filter(({ projectId: parentId }) => parentId === where.id).map(({ id }) => id),
+				);
 				for (let documentIndex = documents.length - 1; documentIndex >= 0; documentIndex -= 1) {
 					if (documents[documentIndex].projectId === where.id) documents.splice(documentIndex, 1);
+				}
+				const projectBranches = new Set(
+					branches.filter(({ documentId: parentId }) => projectDocuments.has(parentId)).map(({ id }) => id),
+				);
+				for (let branchIndex = branches.length - 1; branchIndex >= 0; branchIndex -= 1) {
+					if (projectBranches.has(branches[branchIndex].id)) branches.splice(branchIndex, 1);
+				}
+				for (let commitIndex = commits.length - 1; commitIndex >= 0; commitIndex -= 1) {
+					if (projectBranches.has(commits[commitIndex].branchId)) commits.splice(commitIndex, 1);
 				}
 			},
 		},
@@ -838,7 +1017,12 @@ function createMemoryPrisma() {
 		branch: {
 			async findMany({ where }) {
 				return branches
-					.filter((branch) => branch.documentId === where.documentId)
+					.filter((branch) => where.documentId?.in
+						? where.documentId.in.includes(branch.documentId)
+						: branch.documentId === where.documentId)
+					.filter((branch) => where.archivedAt === null
+						? branch.archivedAt == null
+						: where.archivedAt?.not === null ? Boolean(branch.archivedAt) : true)
 					.map((branch) => ({
 						...branch,
 						headCommit: relationCommit(branch.headCommitId),
@@ -846,10 +1030,17 @@ function createMemoryPrisma() {
 						createdFromBranch: branches.find(({ id }) => id === branch.createdFromBranchId) ?? null,
 					}));
 			},
-			async findFirst({ where }) {
-				return branches.find((branch) => (!where.id || branch.id === where.id)
-					&& (!where.documentId || branch.documentId === where.documentId)
-					&& (!where.name || branch.name === where.name)) ?? null;
+			async findFirst({ where, include }) {
+				const branch = branches.find((entry) => (!where.id || entry.id === where.id)
+					&& (!where.documentId || entry.documentId === where.documentId)
+					&& (!where.name || entry.name === where.name)
+					&& (where.archivedAt === undefined || (where.archivedAt === null
+						? entry.archivedAt == null
+						: Boolean(entry.archivedAt)))) ?? null;
+				if (!branch) return null;
+				return include?.headCommit
+					? { ...branch, headCommit: relationCommit(branch.headCommitId) }
+					: branch;
 			},
 			async create({ data }) {
 				if (branches.some((branch) => branch.documentId === data.documentId && branch.name === data.name)) {
@@ -903,7 +1094,9 @@ function createMemoryPrisma() {
 		commit: {
 			async findMany({ where }) {
 				return commits
-					.filter((commit) => where.branchId.in.includes(commit.branchId))
+					.filter((commit) => where.branchId?.in
+						? where.branchId.in.includes(commit.branchId)
+						: commit.branchId === where.branchId)
 					.sort((left, right) => right.createdAt - left.createdAt)
 					.map((commit) => ({
 						...commit,
@@ -926,6 +1119,21 @@ function createMemoryPrisma() {
 				};
 				commits.push(commit);
 				return commit;
+			},
+			async deleteMany({ where }) {
+				const branchIds = new Set(where.branchId.in);
+				const deletedIds = new Set(
+					commits.filter(({ branchId }) => branchIds.has(branchId)).map(({ id }) => id),
+				);
+				for (let index = commits.length - 1; index >= 0; index -= 1) {
+					if (deletedIds.has(commits[index].id)) commits.splice(index, 1);
+				}
+				return { count: deletedIds.size };
+			},
+			async delete({ where }) {
+				const index = commits.findIndex((entry) => entry.id === where.id);
+				if (index < 0) return null;
+				commits.splice(index, 1);
 			},
 		},
 	};

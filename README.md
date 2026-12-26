@@ -23,9 +23,9 @@ The application is written in JavaScript and JSX. The browser client is React wi
 ## Features
 
 - **Authentication:** email/password signup, email confirmation, sign-in/sign-out, resend confirmation, and password recovery through Supabase Auth.
-- **Projects:** create, list, rename, describe, view, and delete your projects.
+- **Projects:** create, list, rename, describe, and move projects to Trash. Restore them within 30 days or delete them permanently at any time; expired projects are purged automatically.
 - **Documents:** create, list, view, rename, duplicate, download as Markdown, search, sort, and delete documents.
-- **Draft editing:** edit Markdown with CodeMirror, autosave drafts, save manually, recover local drafts, and detect conflicting edits.
+- **Draft editing:** edit Markdown with CodeMirror, save drafts manually or enable autosave in editor settings, recover local drafts, and detect conflicting edits.
 - **Version history:** create immutable commits, inspect snapshots, compare commits, and restore an earlier snapshot by creating a new commit.
 - **Branches:** create a branch from a reachable commit, switch branches, rename or delete eligible branches, and inspect branch history.
 - **Merges:** preview branch changes, resolve conflicting edits, review the exact proposed result, and create a merge commit.
@@ -176,11 +176,11 @@ Unverified accounts cannot use protected pages or API routes.
 - Create a project from the Projects page. Open a project to manage its documents.
 - Create a document with a name and Markdown content. Project and document names are limited to 100 characters.
 - Use the document list’s search, sort, and Actions menu to find, rename, duplicate, download, or delete documents.
-- Deleting projects and documents removes their associated child data. Review the confirmation before proceeding.
+- Moving a project to Trash preserves it for 30 days; restore it during that period or delete it forever from Trash. Deleting a document removes its associated child data immediately.
 
 ### Edit, save, and commit
 
-- Draft edits autosave after a short pause. **Save now** saves immediately; the local recovery copy helps restore edits after a refresh if a save has not completed.
+- Drafts do not save to the server automatically by default. Use **Save now** or enable autosave with the editor’s gear button; the local recovery copy helps restore edits after a refresh if a server save has not completed.
 - Resolve any version conflict by choosing whether to keep the latest server version or overwrite it with your preserved local draft.
 - Enter a commit message and create a commit when you want a durable history snapshot.
 - Restore is non-destructive: it previews the selected snapshot and creates a new commit with that content.
@@ -217,7 +217,10 @@ The API validates tokens with Supabase and enforces ownership on the server. The
 | `GET` | `/api/health/database` | Database connectivity |
 | `GET` | `/api/v1/me` | Resolve the authenticated Varient identity |
 | `GET`, `POST` | `/api/v1/projects` | List or create owned projects |
-| `GET`, `PATCH`, `DELETE` | `/api/v1/projects/:projectId` | View, update, or delete an owned project |
+| `GET`, `PATCH`, `DELETE` | `/api/v1/projects/:projectId` | View, update, or move an owned project to Trash |
+| `GET` | `/api/v1/projects/trash` | List trashed projects with their permanent-deletion dates |
+| `POST` | `/api/v1/projects/:projectId/restore` | Restore a trashed project within its 30-day retention period |
+| `DELETE` | `/api/v1/projects/:projectId/permanent` | Permanently delete a trashed project and all its data |
 | `GET`, `POST` | `/api/v1/projects/:projectId/documents` | List or create project documents |
 | `GET`, `PATCH`, `DELETE` | `/api/v1/documents/:documentId` | View, rename, or delete an owned document |
 | `GET`, `POST` | `/api/v1/documents/:documentId/branches` | List or create branches |

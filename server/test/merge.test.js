@@ -31,7 +31,7 @@ test('merges non-overlapping edits and preserves identical snapshots', () => {
 	assert.deepEqual(mergeText(base, base, base), {
 		clean: true,
 		tooLarge: false,
-		regions: [{ type: 'stable', lines: ['one', 'two', 'three', 'four'] }],
+		regions: [{ type: 'stable', lines: ['one\n', 'two\n', 'three\n', 'four'] }],
 		content: base,
 	});
 	assert.equal(mergeText(base, ours, theirs).content, 'one\nTWO\nthree\nFOUR');
@@ -63,15 +63,43 @@ test('auto-merges insertions at distinct boundaries', () => {
 	assert.equal(result.content, 'one\ntwo\nthree\nfour\nfive');
 });
 
+test('merges independent sentence edits on one paragraph and preserves whitespace exactly', () => {
+	const base = 'First sentence.  Second sentence.\r\n\tKeep this spacing.  ';
+	const ours = 'First sentence revised.  Second sentence.\r\n\tKeep this spacing.  ';
+	const theirs = 'First sentence.  Second sentence revised.\r\n\tKeep this spacing.  ';
+	const result = mergeText(base, ours, theirs);
+	assert.equal(result.clean, true);
+	assert.equal(
+		result.content,
+		'First sentence revised.  Second sentence revised.\r\n\tKeep this spacing.  ',
+	);
+});
+
+test('keeps Markdown tables and fenced code blocks line-based', () => {
+	const tableBase = '| A | B |\n| --- | --- |\n| old | same |';
+	const tableMerge = mergeText(tableBase, '| A | B |\n| --- | --- |\n| ours | same |', '| A | B |\n| --- | --- |\n| theirs | same |');
+	assert.equal(tableMerge.clean, false);
+	assert.deepEqual(tableMerge.regions[1], {
+		type: 'conflict', base: ['| old | same |'], ours: ['| ours | same |'], theirs: ['| theirs | same |'],
+	});
+
+	const codeBase = '```js\nconst value = 1;\n```';
+	const codeMerge = mergeText(codeBase, '```js\nconst value = 2;\n```', '```js\nconst value = 3;\n```');
+	assert.equal(codeMerge.clean, false);
+	assert.deepEqual(codeMerge.regions[1], {
+		type: 'conflict', base: ['const value = 1;\n'], ours: ['const value = 2;\n'], theirs: ['const value = 3;\n'],
+	});
+});
+
 test('reports overlapping edits and supports explicit resolutions', () => {
 	const result = mergeText('before\nold\nafter', 'before\nours\nafter', 'before\ntheirs\nafter');
 	assert.equal(result.clean, false);
 	assert.equal(result.regions.filter(({ type }) => type === 'conflict').length, 1);
 	assert.deepEqual(result.regions[1], {
 		type: 'conflict',
-		base: ['old'],
-		ours: ['ours'],
-		theirs: ['theirs'],
+		base: ['old\n'],
+		ours: ['ours\n'],
+		theirs: ['theirs\n'],
 	});
 	assert.equal(assembleMergeRegions(result.regions, { 1: { type: 'BOTH' } }), 'before\nours\ntheirs\nafter');
 	assert.equal(assembleMergeRegions(result.regions, { 1: { type: 'BASE' } }), 'before\nold\nafter');
@@ -102,6 +130,60 @@ test('rejects documents beyond the supported content limit', () => {
 	const result = mergeText('', 'x'.repeat(1_000_001), '');
 	assert.equal(result.tooLarge, true);
 	assert.equal(result.content, null);
+});
+
+test('reports accurate common base lines when both branches insert the same prefix or suffix', () => {
+	const sharedPrefix = mergeText('B1', 'X\nO1', 'X\nT1');
+	assert.equal(sharedPrefix.clean, false);
+	assert.deepEqual(sharedPrefix.regions, [{
+		type: 'conflict',
+		base: ['B1'],
+		ours: ['X\n', 'O1'],
+		theirs: ['X\n', 'T1'],
+	}]);
+	assert.equal(assembleMergeRegions(sharedPrefix.regions, { 0: { type: 'BASE' } }), 'B1');
+
+	const sharedSuffix = mergeText('B1\nB2', 'O1\nY', 'T1\nY');
+	assert.equal(sharedSuffix.clean, false);
+	assert.deepEqual(sharedSuffix.regions, [{
+		type: 'conflict',
+		base: ['B1\n', 'B2'],
+		ours: ['O1\n', 'Y'],
+		theirs: ['T1\n', 'Y'],
+	}]);
+	assert.equal(assembleMergeRegions(sharedSuffix.regions, { 0: { type: 'BASE' } }), 'B1\nB2');
+
+	const matchingBaseEdges = mergeText('A\nB1\nC', 'A\nO1\nC', 'A\nT1\nC');
+	assert.equal(matchingBaseEdges.clean, false);
+	assert.deepEqual(matchingBaseEdges.regions, [
+		{ type: 'stable', lines: ['A\n'] },
+		{ type: 'conflict', base: ['B1\n'], ours: ['O1\n'], theirs: ['T1\n'] },
+		{ type: 'stable', lines: ['C'] },
+	]);
+	assert.equal(assembleMergeRegions(matchingBaseEdges.regions, { 1: { type: 'BASE' } }), 'A\nB1\nC');
+});
+
+test('previews dirty source and target draft flags without hiding merge blockers', async () => {
+	const prisma = createMergePrisma();
+	let preview = await previewMerge(prisma.client, userId, documentId, {
+		sourceBranchName: 'feature',
+		targetBranchName: 'main',
+	});
+	assert.equal(preview.targetDirty, false);
+	assert.equal(preview.sourceDirty, false);
+	assert.equal(preview.target.dirty, false);
+	assert.equal(preview.source.dirty, false);
+
+	prisma.state.target.draftContent = 'target uncommitted edit';
+	prisma.state.source.draftContent = 'source uncommitted edit';
+	preview = await previewMerge(prisma.client, userId, documentId, {
+		sourceBranchName: 'feature',
+		targetBranchName: 'main',
+	});
+	assert.equal(preview.targetDirty, true);
+	assert.equal(preview.sourceDirty, true);
+	assert.equal(preview.target.dirty, true);
+	assert.equal(preview.source.dirty, true);
 });
 
 test('previews and creates a two-parent merge commit without changing the source branch', async () => {

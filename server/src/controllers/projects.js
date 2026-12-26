@@ -7,6 +7,13 @@ export function listProjects(prisma) {
 	};
 }
 
+export function listTrashedProjects(prisma) {
+	return async (request, response) => {
+		const result = await projects.listTrashedProjects(prisma, request.user.id);
+		response.json({ projects: result });
+	};
+}
+
 export function createProject(prisma) {
 	return async (request, response) => {
 		const project = await projects.createProject(prisma, request.user.id, request.body);
@@ -36,6 +43,20 @@ export function updateProject(prisma) {
 export function deleteProject(prisma) {
 	return async (request, response) => {
 		await projects.deleteProject(prisma, request.user.id, request.params.projectId);
+		response.status(204).end();
+	};
+}
+
+export function restoreProject(prisma) {
+	return async (request, response) => {
+		const project = await projects.restoreProject(prisma, request.user.id, request.params.projectId);
+		response.json({ project });
+	};
+}
+
+export function permanentlyDeleteProject(prisma) {
+	return async (request, response) => {
+		await projects.permanentlyDeleteProject(prisma, request.user.id, request.params.projectId);
 		response.status(204).end();
 	};
 }

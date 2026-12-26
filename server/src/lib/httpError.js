@@ -54,6 +54,23 @@ export function commitNotFoundError() {
 	return new HttpError(404, 'COMMIT_NOT_FOUND', 'Commit snapshot not found.');
 }
 
+export function emptyCommitError() {
+	return new HttpError(
+		409,
+		'EMPTY_COMMIT',
+		'No changes to commit since the last commit.',
+	);
+}
+
+export function restoreDirtyDraftError(branchName, headCommitId) {
+	return new HttpError(
+		409,
+		'RESTORE_DIRTY_DRAFT',
+		'Commit your uncommitted changes before restoring a previous version.',
+		{ branchName, headCommitId },
+	);
+}
+
 export function notFoundError(resource) {
 	return new HttpError(404, 'NOT_FOUND', `${resource} not found.`);
 }

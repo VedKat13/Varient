@@ -6,9 +6,9 @@ const MAX_EDIT_LENGTH = 2_000;
 const DIFF_TIMEOUT_MS = 250;
 
 export function mergeText(baseText, oursText, theirsText) {
-	const base = splitLines(baseText);
-	const ours = splitLines(oursText);
-	const theirs = splitLines(theirsText);
+	const base = tokenizeDocument(baseText);
+	const ours = tokenizeDocument(oursText);
+	const theirs = tokenizeDocument(theirsText);
 	if ([base, ours, theirs].some((lines) => lines.length > MAX_LINES)
 		|| [baseText, oursText, theirsText].some((text) => Buffer.byteLength(text, 'utf8') > MAX_DOCUMENT_BYTES)) {
 		return tooLargeResult(base, ours, theirs);
@@ -69,7 +69,7 @@ export function mergeText(baseText, oursText, theirsText) {
 	pushStable(regions, base.slice(position));
 
 	const hasConflicts = regions.some((region) => region.type === 'conflict');
-	const content = hasConflicts ? null : regions.flatMap((region) => region.lines).join('\n');
+	const content = hasConflicts ? null : regions.flatMap((region) => region.lines).join('');
 	if (content !== null && Buffer.byteLength(content, 'utf8') > MAX_DOCUMENT_BYTES) {
 		return tooLargeResult(base, ours, theirs);
 	}
@@ -89,14 +89,14 @@ export function assembleMergeRegions(regions, choices) {
 		}
 		const choice = choices[index];
 		if (!choice) throw new RangeError(`Conflict region ${index} has no resolution.`);
-		if (choice.type === 'CUSTOM') result.push(...splitResolutionText(choice.text));
+		if (choice.type === 'CUSTOM') result.push(...splitResolutionText(choice.text, region));
 		else if (choice.type === 'OURS') result.push(...region.ours);
 		else if (choice.type === 'THEIRS') result.push(...region.theirs);
 		else if (choice.type === 'BASE') result.push(...region.base);
 		else if (choice.type === 'BOTH') result.push(...region.ours, ...region.theirs);
 		else throw new RangeError(`Conflict region ${index} has an invalid resolution.`);
 	});
-	const content = result.join('\n');
+	const content = result.join('');
 	if (Buffer.byteLength(content, 'utf8') > MAX_DOCUMENT_BYTES) {
 		throw new RangeError('Resolved content exceeds the 1 MB document limit.');
 	}
@@ -144,27 +144,29 @@ function applyHunks(base, start, end, hunks) {
 
 function pushConflict(regions, base, ours, theirs) {
 	let prefixLength = 0;
-	while (prefixLength < ours.length && prefixLength < theirs.length
-		&& ours[prefixLength] === theirs[prefixLength]) {
+	while (prefixLength < base.length
+		&& prefixLength < ours.length
+		&& prefixLength < theirs.length
+		&& base[prefixLength] === ours[prefixLength]
+		&& base[prefixLength] === theirs[prefixLength]) {
 		prefixLength += 1;
 	}
 	let suffixLength = 0;
-	while (suffixLength < ours.length - prefixLength
+	while (suffixLength < base.length - prefixLength
+		&& suffixLength < ours.length - prefixLength
 		&& suffixLength < theirs.length - prefixLength
-		&& ours[ours.length - 1 - suffixLength] === theirs[theirs.length - 1 - suffixLength]) {
+		&& base[base.length - 1 - suffixLength] === ours[ours.length - 1 - suffixLength]
+		&& base[base.length - 1 - suffixLength] === theirs[theirs.length - 1 - suffixLength]) {
 		suffixLength += 1;
 	}
-	pushStable(regions, ours.slice(0, prefixLength));
+	pushStable(regions, base.slice(0, prefixLength));
 	regions.push({
 		type: 'conflict',
-		base: base.slice(
-			Math.min(prefixLength, base.length),
-			Math.max(Math.min(prefixLength, base.length), base.length - suffixLength),
-		),
+		base: base.slice(prefixLength, base.length - suffixLength),
 		ours: ours.slice(prefixLength, ours.length - suffixLength),
 		theirs: theirs.slice(prefixLength, theirs.length - suffixLength),
 	});
-	pushStable(regions, ours.slice(ours.length - suffixLength));
+	pushStable(regions, base.slice(base.length - suffixLength));
 }
 
 function pushStable(regions, lines) {
@@ -190,15 +192,37 @@ function tooLargeResult(base, ours, theirs) {
 }
 
 function normalizeText(text) {
-	return text.replace(/\r\n?/g, '\n');
+	return text;
 }
 
-function splitLines(text) {
-	return normalizeText(text).split('\n');
+function tokenizeDocument(text) {
+	const source = normalizeText(text);
+	const rawLines = source.match(/[^\r\n]*(?:\r\n|\n|\r|$)/g)?.filter(Boolean) ?? [];
+	const units = [];
+	let inCodeBlock = false;
+	for (const rawLine of rawLines) {
+		const line = rawLine.replace(/(?:\r\n|\n|\r)$/, '');
+		const fence = /^\s*(```+|~~~+)/.test(line);
+		const tableLine = /^\s*\|/.test(line) || /^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*$/.test(line);
+		if (inCodeBlock || fence || tableLine || line.trim() === '') {
+			units.push(rawLine);
+		} else {
+			const sentences = line.match(/[^.!?]+[.!?]+["')\]]*\s*|[^.!?]+$/g) ?? [];
+			if (sentences.length === 0) units.push(rawLine);
+			else {
+				units.push(...sentences);
+				if (rawLine.length > line.length) units[units.length - 1] += rawLine.slice(line.length);
+			}
+		}
+		if (fence) inCodeBlock = !inCodeBlock;
+	}
+	return units.length ? units : [''];
 }
 
-function splitResolutionText(text) {
-	return text === '' ? [] : splitLines(text);
+function splitResolutionText(text, region) {
+	if (text === '') return [];
+	const ending = [...region.ours, ...region.theirs, ...region.base].find((value) => /(?:\r\n|\n|\r)$/.test(value))?.match(/(?:\r\n|\n|\r)$/)?.[0] ?? '';
+	return [ending && !/(?:\r\n|\n|\r)$/.test(text) ? `${text}${ending}` : text];
 }
 
 function equalLines(first, second) {
