@@ -42,6 +42,14 @@ export function branchNotFoundError(name) {
 	return new HttpError(404, 'BRANCH_NOT_FOUND', `Branch "${name}" not found.`);
 }
 
+export function branchInUseError() {
+	return new HttpError(
+		409,
+		'BRANCH_IN_USE',
+		'This branch is the base or history of another branch and cannot be deleted yet.',
+	);
+}
+
 export function commitNotFoundError() {
 	return new HttpError(404, 'COMMIT_NOT_FOUND', 'Commit snapshot not found.');
 }

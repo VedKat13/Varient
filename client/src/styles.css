@@ -637,6 +637,24 @@ textarea:focus {
 	margin: 4px 0 0;
 }
 
+.branch-management-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+	margin: -6px 0 18px;
+}
+
+.branch-rename-form {
+	display: flex;
+	flex: 1 1 100%;
+	align-items: end;
+	gap: 8px;
+}
+
+.branch-rename-form label {
+	flex: 1;
+}
+
 .branch-commit-list {
 	display: grid;
 	gap: 8px;

@@ -171,6 +171,31 @@ export function updateDocumentBranch(prisma) {
 	};
 }
 
+export function renameDocumentBranch(prisma) {
+	return async (request, response) => {
+		const branch = await branches.renameBranch(
+			prisma,
+			request.user.id,
+			request.params.documentId,
+			request.params.branchName,
+			request.body,
+		);
+		response.json({ branch });
+	};
+}
+
+export function deleteDocumentBranch(prisma) {
+	return async (request, response) => {
+		await branches.deleteBranch(
+			prisma,
+			request.user.id,
+			request.params.documentId,
+			request.params.branchName,
+		);
+		response.status(204).end();
+	};
+}
+
 export function previewDocumentMerge(prisma) {
 	return async (request, response) => {
 		const merge = await previewMerge(

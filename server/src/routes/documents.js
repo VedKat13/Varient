@@ -3,6 +3,7 @@ import {
 	createDocument,
 	createDocumentBranch,
 	createDocumentCommit,
+	deleteDocumentBranch,
 	completeDocumentMerge,
 	compareDocumentVersions,
 	deleteDocument,
@@ -12,6 +13,7 @@ import {
 	listDocumentCommits,
 	listDocumentBranches,
 	listDocuments,
+	renameDocumentBranch,
 	previewDocumentMerge,
 	restoreDocumentCommitHandler,
 	updateDocumentBranch,
@@ -33,6 +35,8 @@ export function createDocumentRouter(prisma, authMiddleware) {
 		.all(authMiddleware)
 		.get(getDocumentBranch(prisma))
 		.patch(updateDocumentBranch(prisma));
+	router.patch('/documents/:documentId/branches/:branchName/name', authMiddleware, renameDocumentBranch(prisma));
+	router.delete('/documents/:documentId/branches/:branchName', authMiddleware, deleteDocumentBranch(prisma));
 	router.post('/documents/:documentId/merge-preview', authMiddleware, previewDocumentMerge(prisma));
 	router.post('/documents/:documentId/merges', authMiddleware, completeDocumentMerge(prisma));
 

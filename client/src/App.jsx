@@ -1132,6 +1132,10 @@ function BranchesPage() {
 	const [sourceBranchName, setSourceBranchName] = useState('main');
 	const [sourceCommitId, setSourceCommitId] = useState('');
 	const [newBranchName, setNewBranchName] = useState('');
+	const [editingBranchId, setEditingBranchId] = useState(null);
+	const [branchRenameName, setBranchRenameName] = useState('');
+	const [savingBranchId, setSavingBranchId] = useState(null);
+	const [deletingBranchId, setDeletingBranchId] = useState(null);
 	const [fromBranchName, setFromBranchName] = useState('main');
 	const [fromCommitId, setFromCommitId] = useState('');
 	const [toBranchName, setToBranchName] = useState('main');
@@ -1240,6 +1244,50 @@ function BranchesPage() {
 			setError(createError.message);
 		} finally {
 			setCreating(false);
+		}
+	}
+
+	async function saveBranchRename(event, branch) {
+		event.preventDefault();
+		setSavingBranchId(branch.id);
+		setError('');
+		try {
+			const { branch: renamed } = await apiRequest(
+				`/api/v1/documents/${documentId}/branches/${encodeURIComponent(branch.name)}/name`,
+				{ method: 'PATCH', body: { name: branchRenameName } },
+			);
+			setEditingBranchId(null);
+			setBranchRenameName('');
+			setMergePreview(null);
+			await refreshBranchData();
+			if (returnBranch === branch.name) {
+				navigate(`${basePath}/branches?branch=${encodeURIComponent(renamed.name)}`, { replace: true });
+			}
+		} catch (renameError) {
+			setError(renameError.message);
+		} finally {
+			setSavingBranchId(null);
+		}
+	}
+
+	async function deleteBranch(branch) {
+		if (branch.name === 'main') return;
+		if (!window.confirm(`Delete branch “${branch.name}” and its branch-specific commits? Shared history is preserved. This cannot be undone.`)) return;
+		setDeletingBranchId(branch.id);
+		setError('');
+		try {
+			await apiRequest(`/api/v1/documents/${documentId}/branches/${encodeURIComponent(branch.name)}`, {
+				method: 'DELETE',
+			});
+			setMergePreview(null);
+			await refreshBranchData();
+			if (returnBranch === branch.name) {
+				navigate(`${basePath}?branch=main`, { replace: true });
+			}
+		} catch (deleteError) {
+			setError(deleteError.message);
+		} finally {
+			setDeletingBranchId(null);
 		}
 	}
 
@@ -1399,6 +1447,49 @@ function BranchesPage() {
 														Switch to branch
 													</button>
 												</div>
+												{branch.name !== 'main' && (
+													<div className="branch-management-actions">
+														{editingBranchId === branch.id ? (
+															<form className="branch-rename-form" onSubmit={(event) => void saveBranchRename(event, branch)}>
+																<label>
+																	New branch name
+																	<input
+																		value={branchRenameName}
+																		onChange={(event) => setBranchRenameName(event.target.value)}
+																		required
+																		maxLength={100}
+																	/>
+																</label>
+																<button type="submit" disabled={savingBranchId === branch.id}>
+																	{savingBranchId === branch.id ? 'Saving…' : 'Save name'}
+																</button>
+																<button className="button-secondary" type="button" onClick={() => setEditingBranchId(null)} disabled={savingBranchId === branch.id}>Cancel</button>
+															</form>
+														) : (
+															<>
+																<button
+																	className="button-secondary"
+																	type="button"
+																	onClick={() => {
+																		setBranchRenameName(branch.name);
+																		setEditingBranchId(branch.id);
+																		setError('');
+																	}}
+																>
+																	Rename branch
+																</button>
+																<button
+																	className="button-danger"
+																	type="button"
+																	onClick={() => void deleteBranch(branch)}
+																	disabled={deletingBranchId === branch.id}
+																>
+																	{deletingBranchId === branch.id ? 'Deleting…' : 'Delete branch'}
+																</button>
+															</>
+														)}
+													</div>
+												)}
 												<h4>Reachable commit history</h4>
 												{history.length === 0 ? <p className="muted">No commits on this branch yet.</p> : (
 													<ul className="branch-commit-list">

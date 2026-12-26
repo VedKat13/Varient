@@ -1,4 +1,5 @@
 import {
+	branchInUseError,
 	branchNotFoundError,
 	commitNotFoundError,
 	nameTakenError,
@@ -171,6 +172,66 @@ export async function updateBranchDraft(prisma, ownerId, documentId, branchName,
 			latestDocument = updatedDocuments[0];
 		}
 		return branchDraftResponse(latestDocument, updatedBranches[0]);
+	});
+}
+
+export async function renameBranch(prisma, ownerId, documentId, branchName, input) {
+	const body = requireObjectBody(input);
+	validateAllowedFields(body, ['name']);
+	const name = validateBranchName(body.name, { allowMain: true });
+	if (name.toLowerCase() === 'main') throw validationError('The main branch cannot be renamed.');
+
+	const document = await getOwnedDocument(prisma, ownerId, documentId);
+	const branch = await prisma.branch.findFirst({ where: { documentId, name: branchName } });
+	if (!branch) throw branchNotFoundError(branchName);
+	if (branch.name === 'main') throw validationError('The main branch cannot be renamed.');
+
+	try {
+		return await prisma.branch.update({
+			where: { id: branch.id },
+			data: { name },
+		});
+	} catch (error) {
+		if (error?.code === 'P2002') throw nameTakenError('branch');
+		throw error;
+	}
+}
+
+export async function deleteBranch(prisma, ownerId, documentId, branchName) {
+	return prisma.$transaction(async (transaction) => {
+		await getOwnedDocument(transaction, ownerId, documentId);
+		const branch = await transaction.branch.findFirst({ where: { documentId, name: branchName } });
+		if (!branch) throw branchNotFoundError(branchName);
+		if (branch.name === 'main') throw validationError('The main branch cannot be deleted.');
+
+		const branches = await transaction.branch.findMany({
+			where: { documentId },
+			select: { id: true, headCommitId: true, createdFromBranchId: true },
+		});
+		if (branches.some((entry) => entry.id !== branch.id && entry.createdFromBranchId === branch.id)) {
+			throw branchInUseError();
+		}
+
+		const commits = await transaction.commit.findMany({
+			where: { branchId: { in: branches.map(({ id }) => id) } },
+			select: { id: true, branchId: true, firstParentId: true, secondParentId: true },
+		});
+		const branchCommitIds = new Set(commits
+			.filter((commit) => commit.branchId === branch.id)
+			.map((commit) => commit.id));
+		const referencedByOtherHistory = commits.some((commit) =>
+			commit.branchId !== branch.id
+			&& (branchCommitIds.has(commit.firstParentId) || branchCommitIds.has(commit.secondParentId)));
+		const usedAsOtherHead = branches.some((entry) =>
+			entry.id !== branch.id && branchCommitIds.has(entry.headCommitId));
+		if (referencedByOtherHistory || usedAsOtherHead) throw branchInUseError();
+
+		try {
+			await transaction.branch.delete({ where: { id: branch.id } });
+		} catch (error) {
+			if (error?.code === 'P2003' || error?.code === 'P2014') throw branchInUseError();
+			throw error;
+		}
 	});
 }
 

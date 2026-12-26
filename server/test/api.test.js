@@ -630,6 +630,63 @@ test('merge submissions can transport supported content with JSON-escaped contro
 	assert.equal((await response.json()).error.code, 'VALIDATION_ERROR');
 });
 
+test('branch management renames owned branches and only deletes branches without dependents', async () => {
+	let response = await request(`/api/v1/documents/${documentId}/branches`, {
+		method: 'POST',
+		userId: userOne,
+		body: { name: 'feature', fromBranchName: 'main', fromCommitId: earlierCommitId },
+	});
+	assert.equal(response.status, 201);
+
+	response = await request(`/api/v1/documents/${documentId}/branches/feature/name`, {
+		method: 'PATCH',
+		userId: userTwo,
+		body: { name: 'renamed-feature' },
+	});
+	assert.equal(response.status, 404);
+
+	response = await request(`/api/v1/documents/${documentId}/branches/feature/name`, {
+		method: 'PATCH',
+		userId: userOne,
+		body: { name: 'renamed-feature' },
+	});
+	assert.equal(response.status, 200);
+	assert.equal((await response.json()).branch.name, 'renamed-feature');
+
+	response = await request(`/api/v1/documents/${documentId}/branches`, {
+		method: 'POST',
+		userId: userOne,
+		body: { name: 'nested', fromBranchName: 'renamed-feature', fromCommitId: earlierCommitId },
+	});
+	assert.equal(response.status, 201);
+
+	response = await request(`/api/v1/documents/${documentId}/branches/renamed-feature`, {
+		method: 'DELETE',
+		userId: userOne,
+	});
+	assert.equal(response.status, 409);
+	assert.equal((await response.json()).error.code, 'BRANCH_IN_USE');
+
+	response = await request(`/api/v1/documents/${documentId}/branches/main`, {
+		method: 'PATCH',
+		userId: userOne,
+		body: { name: 'stable' },
+	});
+	assert.equal(response.status, 400);
+
+	response = await request(`/api/v1/documents/${documentId}/branches/main`, {
+		method: 'DELETE',
+		userId: userOne,
+	});
+	assert.equal(response.status, 400);
+
+	response = await request(`/api/v1/documents/${documentId}/branches/nested`, {
+		method: 'DELETE',
+		userId: userOne,
+	});
+	assert.equal(response.status, 204);
+});
+
 test('project and document endpoints require authentication and validate UUIDs', async () => {
 	const paths = [
 		['GET', '/api/v1/projects'],
@@ -806,6 +863,10 @@ function createMemoryPrisma() {
 			async update({ where, data }) {
 				const branch = branches.find((entry) => entry.id === where.id);
 				if (!branch) return null;
+				if (branches.some((entry) => entry.id !== branch.id
+					&& entry.documentId === branch.documentId && entry.name === data.name)) {
+					throw Object.assign(new Error('Unique constraint failed'), { code: 'P2002' });
+				}
 				Object.assign(branch, data);
 				return branch;
 			},
@@ -821,6 +882,14 @@ function createMemoryPrisma() {
 				if (!branch) return { count: 0 };
 				Object.assign(branch, data);
 				return { count: 1 };
+			},
+			async delete({ where }) {
+				const index = branches.findIndex((entry) => entry.id === where.id);
+				if (index < 0) return null;
+				branches.splice(index, 1);
+				for (let commitIndex = commits.length - 1; commitIndex >= 0; commitIndex -= 1) {
+					if (commits[commitIndex].branchId === where.id) commits.splice(commitIndex, 1);
+				}
 			},
 		},
 		commit: {
