@@ -1,0 +1,47 @@
+export class HttpError extends Error {
+	constructor(status, code, message, details) {
+		super(message);
+		this.name = 'HttpError';
+		this.status = status;
+		this.code = code;
+		this.details = details;
+	}
+}
+
+export function validationError(message) {
+	return new HttpError(400, 'VALIDATION_ERROR', message);
+}
+
+export function nameTakenError(resource) {
+	return new HttpError(409, 'NAME_TAKEN', `A ${resource} with this name already exists.`);
+}
+
+export function versionConflictError(document) {
+	return new HttpError(
+		409,
+		'VERSION_CONFLICT',
+		'This document changed elsewhere. Review the latest version before saving again.',
+		{ latestDocument: document },
+	);
+}
+
+export function branchHeadConflictError(branch) {
+	return new HttpError(
+		409,
+		'BRANCH_HEAD_CONFLICT',
+		'The branch head changed during this commit. Refresh the branch before retrying.',
+		{ latestBranch: branch },
+	);
+}
+
+export function versionRequiredError() {
+	return new HttpError(428, 'VERSION_REQUIRED', 'An expectedUpdatedAt timestamp is required.');
+}
+
+export function branchNotFoundError(name) {
+	return new HttpError(404, 'BRANCH_NOT_FOUND', `Branch "${name}" not found.`);
+}
+
+export function notFoundError(resource) {
+	return new HttpError(404, 'NOT_FOUND', `${resource} not found.`);
+}
