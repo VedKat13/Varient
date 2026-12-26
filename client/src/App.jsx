@@ -276,6 +276,10 @@ function ProjectPage() {
 	const [loading, setLoading] = useState(true);
 	const [creating, setCreating] = useState(false);
 	const [deletingProject, setDeletingProject] = useState(false);
+	const [editingProject, setEditingProject] = useState(false);
+	const [savingProject, setSavingProject] = useState(false);
+	const [projectName, setProjectName] = useState('');
+	const [projectDescription, setProjectDescription] = useState('');
 
 	useEffect(() => {
 		let active = true;
@@ -317,6 +321,31 @@ function ProjectPage() {
 		}
 	}
 
+	function startProjectEdit() {
+		setProjectName(project.name);
+		setProjectDescription(project.description ?? '');
+		setEditingProject(true);
+		setError('');
+	}
+
+	async function saveProject(event) {
+		event.preventDefault();
+		setSavingProject(true);
+		setError('');
+		try {
+			const { project: updated } = await apiRequest(`/api/v1/projects/${projectId}`, {
+				method: 'PATCH',
+				body: { name: projectName, description: projectDescription },
+			});
+			setProject(updated);
+			setEditingProject(false);
+		} catch (saveError) {
+			setError(saveError.message);
+		} finally {
+			setSavingProject(false);
+		}
+	}
+
 	async function deleteProject() {
 		if (!window.confirm(`Delete “${project?.name}” and all of its documents? This cannot be undone.`)) return;
 		setDeletingProject(true);
@@ -338,17 +367,41 @@ function ProjectPage() {
 					<p className="error" role="alert">{error}</p>
 				) : (
 					<>
-						<div className="project-overview">
-							{project?.description && <p className="project-description">{project.description}</p>}
-							<button
-								className="button-danger"
-								type="button"
-								onClick={() => void deleteProject()}
-								disabled={deletingProject}
-							>
-								{deletingProject ? 'Deleting project…' : 'Delete project'}
-							</button>
-						</div>
+						{error && <p className="error" role="alert">{error}</p>}
+						{editingProject ? (
+							<section className="panel">
+								<h2>Edit project</h2>
+								<form className="stack" onSubmit={saveProject}>
+									<label>
+										Project name
+										<input value={projectName} onChange={(event) => setProjectName(event.target.value)} required maxLength={100} />
+									</label>
+									<label>
+										Description <span className="muted">(optional)</span>
+										<input value={projectDescription} onChange={(event) => setProjectDescription(event.target.value)} maxLength={500} />
+									</label>
+									<div className="editor-actions">
+										<button type="submit" disabled={savingProject}>{savingProject ? 'Saving…' : 'Save project'}</button>
+										<button className="button-secondary" type="button" onClick={() => setEditingProject(false)} disabled={savingProject}>Cancel</button>
+									</div>
+								</form>
+							</section>
+						) : (
+							<div className="project-overview">
+								{project?.description && <p className="project-description">{project.description}</p>}
+								<div className="editor-actions">
+									<button className="button-secondary" type="button" onClick={startProjectEdit}>Edit project</button>
+									<button
+										className="button-danger"
+										type="button"
+										onClick={() => void deleteProject()}
+										disabled={deletingProject}
+									>
+										{deletingProject ? 'Deleting project…' : 'Delete project'}
+									</button>
+								</div>
+							</div>
+						)}
 						<section className="panel">
 							<h2>New document</h2>
 							<form className="inline-form" onSubmit={createDocument}>
