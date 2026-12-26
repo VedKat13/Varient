@@ -276,6 +276,9 @@ function ProjectPage() {
 	const [name, setName] = useState('');
 	const [documentSearch, setDocumentSearch] = useState('');
 	const [documentSort, setDocumentSort] = useState('updated');
+	const [editingDocumentId, setEditingDocumentId] = useState(null);
+	const [documentRename, setDocumentRename] = useState('');
+	const [documentActionId, setDocumentActionId] = useState(null);
 	const [error, setError] = useState('');
 	const [loading, setLoading] = useState(true);
 	const [creating, setCreating] = useState(false);
@@ -333,6 +336,72 @@ function ProjectPage() {
 		} finally {
 			setCreating(false);
 		}
+	}
+
+	async function renameDocument(event, document) {
+		event.preventDefault();
+		setDocumentActionId(document.id);
+		setError('');
+		try {
+			const { document: renamed } = await apiRequest(`/api/v1/documents/${document.id}`, {
+				method: 'PATCH',
+				body: { name: documentRename, expectedUpdatedAt: document.updatedAt },
+			});
+			setDocuments((current) => current.map((entry) => entry.id === renamed.id ? { ...entry, ...renamed } : entry));
+			setEditingDocumentId(null);
+			setDocumentRename('');
+		} catch (renameError) {
+			setError(renameError.message);
+		} finally {
+			setDocumentActionId(null);
+		}
+	}
+
+	async function deleteDocumentFromProject(document) {
+		if (!window.confirm(`Delete “${document.name}” and its branches and commit history? This cannot be undone.`)) return;
+		setDocumentActionId(document.id);
+		setError('');
+		try {
+			await apiRequest(`/api/v1/documents/${document.id}`, { method: 'DELETE' });
+			setDocuments((current) => current.filter((entry) => entry.id !== document.id));
+		} catch (deleteError) {
+			setError(deleteError.message);
+		} finally {
+			setDocumentActionId(null);
+		}
+	}
+
+	async function duplicateDocument(document) {
+		const baseName = `${document.name} copy`;
+		let duplicateName = baseName;
+		let suffix = 2;
+		while (documents.some((entry) => entry.name === duplicateName)) {
+			duplicateName = `${baseName} ${suffix}`;
+			suffix += 1;
+		}
+		setDocumentActionId(document.id);
+		setError('');
+		try {
+			const { document: duplicate } = await apiRequest(`/api/v1/projects/${projectId}/documents`, {
+				method: 'POST',
+				body: { name: duplicateName, content: document.content ?? '' },
+			});
+			setDocuments((current) => [duplicate, ...current]);
+		} catch (duplicateError) {
+			setError(duplicateError.message);
+		} finally {
+			setDocumentActionId(null);
+		}
+	}
+
+	function exportDocument(document) {
+		const blob = new Blob([document.content ?? ''], { type: 'text/markdown;charset=utf-8' });
+		const url = URL.createObjectURL(blob);
+		const link = window.document.createElement('a');
+		link.href = url;
+		link.download = `${document.name.replace(/[\\/:*?"<>|]/g, '_') || 'document'}.md`;
+		link.click();
+		window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 	}
 
 	function startProjectEdit() {
@@ -464,10 +533,37 @@ function ProjectPage() {
 								<ul className="card-list">
 									{visibleDocuments.map((document) => (
 										<li className="list-card" key={document.id}>
-											<Link className="list-card-link" to={`/projects/${projectId}/documents/${document.id}`}>
-												<strong>{document.name}</strong>
-												<span className="muted">{new Date(document.updatedAt).toLocaleString()}</span>
-											</Link>
+											<div className="document-list-row">
+												<Link className="list-card-link" to={`/projects/${projectId}/documents/${document.id}`}>
+													<strong>{document.name}</strong>
+													<span className="muted">{new Date(document.updatedAt).toLocaleString()}</span>
+												</Link>
+												<details className="document-actions-menu">
+													<summary aria-label={`Actions for ${document.name}`}>Actions</summary>
+													<div className="document-actions-options">
+														<button type="button" onClick={() => {
+															setDocumentRename(document.name);
+															setEditingDocumentId(document.id);
+															setError('');
+														}}>Rename</button>
+														<button type="button" onClick={() => void duplicateDocument(document)} disabled={documentActionId !== null}>Duplicate</button>
+														<button type="button" onClick={() => exportDocument(document)}>Download Markdown</button>
+														<button className="button-danger" type="button" onClick={() => void deleteDocumentFromProject(document)} disabled={documentActionId !== null}>Delete</button>
+													</div>
+												</details>
+											</div>
+											{editingDocumentId === document.id && (
+												<form className="document-rename-form" onSubmit={(event) => void renameDocument(event, document)}>
+													<label>
+														Document name
+														<input value={documentRename} onChange={(event) => setDocumentRename(event.target.value)} required maxLength={100} />
+													</label>
+													<button type="submit" disabled={documentActionId === document.id}>
+														{documentActionId === document.id ? 'Saving…' : 'Save name'}
+													</button>
+													<button className="button-secondary" type="button" onClick={() => setEditingDocumentId(null)} disabled={documentActionId === document.id}>Cancel</button>
+												</form>
+											)}
 										</li>
 									))}
 								</ul>

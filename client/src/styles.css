@@ -549,6 +549,79 @@ textarea:focus {
 	color: inherit;
 }
 
+.document-list-row {
+	display: flex;
+	min-width: 0;
+	flex: 1;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+}
+
+.document-list-row .list-card-link {
+	min-width: 0;
+	margin: 0;
+	padding: 4px;
+}
+
+.document-actions-menu {
+	position: relative;
+}
+
+.document-actions-menu summary {
+	display: flex;
+	min-height: 36px;
+	align-items: center;
+	border: 1px solid #cbd0d9;
+	border-radius: 6px;
+	padding: 0 12px;
+	color: #293d68;
+	font-size: 0.88rem;
+	font-weight: 600;
+	cursor: pointer;
+	list-style: none;
+}
+
+.document-actions-menu summary::-webkit-details-marker {
+	display: none;
+}
+
+.document-actions-menu summary:hover {
+	border-color: #293d68;
+	background: #f7f8fb;
+}
+
+.document-actions-options {
+	position: absolute;
+	z-index: 5;
+	top: calc(100% + 4px);
+	right: 0;
+	display: grid;
+	min-width: 190px;
+	gap: 6px;
+	border: 1px solid #e0e3e9;
+	border-radius: 7px;
+	padding: 8px;
+	background: #fff;
+	box-shadow: 0 4px 14px #1a28401a;
+}
+
+.document-actions-options button {
+	justify-content: flex-start;
+}
+
+.document-rename-form {
+	display: flex;
+	align-items: end;
+	gap: 8px;
+	width: 100%;
+	margin-top: 12px;
+}
+
+.document-rename-form label {
+	flex: 1;
+}
+
 .empty-state {
 	border: 1px dashed #cbd0d9;
 	border-radius: 8px;
@@ -899,6 +972,26 @@ textarea:focus {
 
 	.inline-form,
 	.editor-toolbar {
+		align-items: stretch;
+		flex-direction: column;
+	}
+
+	.list-card {
+		align-items: stretch;
+		flex-direction: column;
+	}
+
+	.document-list-row {
+		align-items: stretch;
+		flex-direction: column;
+	}
+
+	.document-actions-menu[open] .document-actions-options {
+		position: static;
+		box-shadow: none;
+	}
+
+	.document-rename-form {
 		align-items: stretch;
 		flex-direction: column;
 	}
