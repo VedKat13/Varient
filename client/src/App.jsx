@@ -274,6 +274,8 @@ function ProjectPage() {
 	const [project, setProject] = useState(null);
 	const [documents, setDocuments] = useState([]);
 	const [name, setName] = useState('');
+	const [documentSearch, setDocumentSearch] = useState('');
+	const [documentSort, setDocumentSort] = useState('updated');
 	const [error, setError] = useState('');
 	const [loading, setLoading] = useState(true);
 	const [creating, setCreating] = useState(false);
@@ -282,6 +284,16 @@ function ProjectPage() {
 	const [savingProject, setSavingProject] = useState(false);
 	const [projectName, setProjectName] = useState('');
 	const [projectDescription, setProjectDescription] = useState('');
+	const normalizedDocumentSearch = documentSearch.trim().toLocaleLowerCase();
+	const visibleDocuments = documents
+		.filter((document) => !normalizedDocumentSearch
+			|| document.name.toLocaleLowerCase().includes(normalizedDocumentSearch)
+			|| (document.content ?? '').toLocaleLowerCase().includes(normalizedDocumentSearch))
+		.sort((first, second) => documentSort === 'name'
+			? first.name.localeCompare(second.name)
+			: documentSort === 'name-desc'
+				? second.name.localeCompare(first.name)
+				: new Date(second.updatedAt) - new Date(first.updatedAt));
 
 	useEffect(() => {
 		let active = true;
@@ -415,13 +427,42 @@ function ProjectPage() {
 							</form>
 						</section>
 						<section className="section">
-							<div className="section-heading"><h2>Documents</h2><span className="muted">{documents.length}</span></div>
+							<div className="section-heading document-list-heading">
+								<h2>Documents</h2>
+								<span className="muted">{visibleDocuments.length} of {documents.length}</span>
+							</div>
+							{documents.length > 0 && (
+								<div className="document-list-controls">
+									<label>
+										Search documents
+										<input
+											type="search"
+											value={documentSearch}
+											onChange={(event) => setDocumentSearch(event.target.value)}
+											placeholder="Search names and Markdown content"
+										/>
+									</label>
+									<label>
+										Sort by
+										<select value={documentSort} onChange={(event) => setDocumentSort(event.target.value)}>
+											<option value="updated">Recently updated</option>
+											<option value="name">Name A–Z</option>
+											<option value="name-desc">Name Z–A</option>
+										</select>
+									</label>
+								</div>
+							)}
 							{error && <p className="error" role="alert">{error}</p>}
 							{documents.length === 0 ? (
 								<p className="empty-state">No documents yet. Create one to get started.</p>
+							) : visibleDocuments.length === 0 ? (
+								<div className="empty-state">
+									<p>No documents match “{documentSearch}”.</p>
+									<button className="button-secondary" type="button" onClick={() => setDocumentSearch('')}>Clear search</button>
+								</div>
 							) : (
 								<ul className="card-list">
-									{documents.map((document) => (
+									{visibleDocuments.map((document) => (
 										<li className="list-card" key={document.id}>
 											<Link className="list-card-link" to={`/projects/${projectId}/documents/${document.id}`}>
 												<strong>{document.name}</strong>

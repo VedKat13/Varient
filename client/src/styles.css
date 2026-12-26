@@ -343,6 +343,17 @@ textarea:focus {
 	font-size: 1rem;
 }
 
+.document-list-controls {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) minmax(180px, 260px);
+	gap: 12px;
+	margin: 0 0 14px;
+}
+
+.document-list-controls label {
+	min-width: 0;
+}
+
 .commit-panel {
 	margin-top: 24px;
 }
@@ -861,6 +872,10 @@ textarea:focus {
 	}
 
 	.compare-controls {
+		grid-template-columns: 1fr;
+	}
+
+	.document-list-controls {
 		grid-template-columns: 1fr;
 	}
 
