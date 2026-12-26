@@ -79,6 +79,7 @@ function AuthForm({ mode }) {
 	const [name, setName] = useState('');
 	const [email, setEmail] = useState('');
 	const [password, setPassword] = useState('');
+	const [showPassword, setShowPassword] = useState(false);
 	const [error, setError] = useState('');
 	const [submitting, setSubmitting] = useState(false);
 	const isSignup = mode === 'signup';
@@ -129,7 +130,12 @@ function AuthForm({ mode }) {
 					</label>
 					<label>
 						Password
-						<input autoComplete={isSignup ? 'new-password' : 'current-password'} type="password" value={password} onChange={(event) => setPassword(event.target.value)} minLength={8} required />
+						<span className="auth-password-control">
+							<input autoComplete={isSignup ? 'new-password' : 'current-password'} type={showPassword ? 'text' : 'password'} value={password} onChange={(event) => setPassword(event.target.value)} minLength={8} required />
+							<button className="button-secondary" type="button" aria-pressed={showPassword} onClick={() => setShowPassword((visible) => !visible)}>
+								{showPassword ? 'Hide' : 'Show'}
+							</button>
+						</span>
 					</label>
 					{error && <p className="error" role="alert">{error}</p>}
 					<button type="submit" disabled={submitting}>

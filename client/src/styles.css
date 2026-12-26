@@ -130,6 +130,16 @@ textarea:focus {
 	width: min(100%, 420px);
 }
 
+.auth-password-control {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto;
+	gap: 8px;
+}
+
+.auth-password-control button {
+	min-height: 42px;
+}
+
 .brand {
 	display: inline-block;
 	margin-bottom: 20px;
