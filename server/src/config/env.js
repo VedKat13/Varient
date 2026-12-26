@@ -32,18 +32,12 @@ if (!['development', 'test', 'production'].includes(nodeEnv)) {
 }
 
 const databaseUrl = required('DATABASE_URL');
-const betterAuthSecret = required('BETTER_AUTH_SECRET');
-const betterAuthUrl = required('BETTER_AUTH_URL');
-const clientOrigin = required('CLIENT_ORIGIN');
-
-if (betterAuthSecret.length < 32) {
-  throw new Error('BETTER_AUTH_SECRET must contain at least 32 characters.');
-}
+const supabaseUrl = required('SUPABASE_URL');
+const supabaseAnonKey = required('SUPABASE_ANON_KEY');
 
 for (const [name, value] of [
   ['DATABASE_URL', databaseUrl],
-  ['BETTER_AUTH_URL', betterAuthUrl],
-  ['CLIENT_ORIGIN', clientOrigin],
+  ['SUPABASE_URL', supabaseUrl],
 ]) {
   try {
     new URL(value);
@@ -61,8 +55,7 @@ export const env = Object.freeze({
   port,
   nodeEnv,
   databaseUrl,
-  betterAuthSecret,
-  betterAuthUrl,
-  clientOrigin,
+  supabaseUrl,
+  supabaseAnonKey,
   logLevel,
 });

@@ -1,6 +1,4 @@
 import express from 'express';
-import { toNodeHandler } from 'better-auth/node';
-import { auth } from './config/auth.js';
 import { checkDatabase, prisma } from './config/database.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import { requireAuth } from './middleware/requireAuth.js';
@@ -17,7 +15,6 @@ export function createApp({
 	const mergeJsonParser = express.json({ limit: '8mb' });
 
 	app.disable('x-powered-by');
-	app.all('/api/auth/{*any}', toNodeHandler(auth));
 	app.use((request, response, next) => {
 		const isMergeSubmission = request.method === 'POST'
 			&& /^\/api\/v1\/documents\/[^/]+\/merges$/.test(request.path);
@@ -39,6 +36,10 @@ export function createApp({
 				message: error.message,
 			});
 		}
+	});
+
+	app.get('/api/v1/me', authMiddleware, (request, response) => {
+		response.json({ user: { id: request.user.id, name: request.user.name } });
 	});
 
 	app.use('/api/v1/projects', createProjectRouter(prismaClient, authMiddleware));

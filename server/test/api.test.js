@@ -49,6 +49,14 @@ after(async () => {
 	await once(server, 'close');
 });
 
+test('GET /api/v1/me returns the authenticated application identity', async () => {
+	const response = await request('/api/v1/me', { userId: userOne });
+	assert.equal(response.status, 200);
+	assert.deepEqual(await response.json(), {
+		user: { id: userOne, name: 'Test Author' },
+	});
+});
+
 test('POST /api/v1/projects creates projects for the authenticated user', async () => {
 	const response = await request('/api/v1/projects', {
 		method: 'POST',

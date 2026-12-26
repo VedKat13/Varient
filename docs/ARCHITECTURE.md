@@ -5,7 +5,7 @@
 | **Status** | Draft for review (derived from the Varient MVP PRD v1.0) |
 | **Scope** | MVP: Markdown (`.md`) and plain text (`.txt`) documents only |
 | **Language rule** | JavaScript and JSX only. No TypeScript anywhere in the codebase |
-| **Stack** | React, Vite, Tailwind CSS, shadcn/ui, React Router, TanStack Query, CodeMirror 6, Node.js, Express, PostgreSQL, Prisma, Better Auth |
+| **Stack** | React, Vite, Tailwind CSS, shadcn/ui, React Router, TanStack Query, CodeMirror 6, Node.js, Express, PostgreSQL, Prisma, Supabase Auth |
 
 > This document is a design, not code. Every file path, package, and endpoint below is a **proposal** until the task that builds it is verified against your local project. Library APIs that must be confirmed against current documentation at implementation time are marked **[verify]**.
 
@@ -44,7 +44,7 @@ These decisions resolve the PRD's open questions so the design is concrete. **Ea
 | D9 | **Merge, revert, and fast-forward require the target branch to have a clean working copy** | Prevents ambiguous interactions between drafts and merges | Low |
 | D10 | **Line endings normalized to LF on ingest** (upload, create, save) | Makes diffs and merges deterministic across operating systems | Low, but changes stored bytes |
 | D11 | **Server is the single source of truth for diffs and merges** | One implementation, one set of tests, consistent results | Low |
-| D12 | **Same-origin deployment**: the browser talks to one origin. Vite dev proxy forwards `/api` to Express in development; a reverse proxy does it in production | Cookie sessions work without CORS complexity | Low |
+| D12 | **Same-origin deployment**: the browser talks to one origin. Vite dev proxy forwards `/api` to Express in development; a reverse proxy does it in production | Supabase access tokens are sent as bearer tokens to the API | Low |
 
 ---
 
@@ -58,12 +58,11 @@ These decisions resolve the PRD's open questions so the design is concrete. **Ea
 │  │ (pages)  │ │  Query    │ │  editor  │ │ Tailwind │ │ client   │  │
 │  └──────────┘ └─────┬─────┘ └──────────┘ └──────────┘ └────┬─────┘  │
 └─────────────────────┼─────────────────────────────────────┼─────────┘
-                      │  JSON over HTTPS (cookie session)    │
+                      │  JSON over HTTPS (bearer token)       │
                       ▼                                      ▼
 ┌───────────────────────────── Express API ───────────────────────────┐
 │  Middleware: request-id · logging · security headers · rate limit   │
 │                                                                     │
-│  /api/auth/*  ───────────►  Better Auth                             │
 │  /api/v1/*    ──► requireAuth ──► validate ──► routes               │
 │                                        │                            │
 │                       controllers (HTTP in/out only)                │
@@ -76,7 +75,7 @@ These decisions resolve the PRD's open questions so the design is concrete. **Ea
 └──────────────────────────┼──────────────────────────────────────────┘
                            ▼
                     ┌─────────────┐
-                    │ PostgreSQL  │  users/sessions · projects · branches
+                    │ PostgreSQL  │  app users · projects · branches
                     │  (Prisma)   │  commits · blobs · working changes
                     └─────────────┘  merge sessions
 ```
@@ -96,7 +95,7 @@ These decisions resolve the PRD's open questions so the design is concrete. **Ea
 
 | Concern | Frontend (React) | Backend (Express) |
 |---|---|---|
-| **Authentication** | Sign-up and login forms, session-aware route guards, logout | Better Auth handles credentials, sessions, cookies. `requireAuth` middleware guards `/api/v1` |
+| **Authentication** | Supabase Auth signup, confirmation, login, reset, session-aware guards, logout | `requireAuth` validates Supabase access tokens and resolves the verified app identity |
 | **Authorization** | Hides unavailable actions (UX only) | **Enforces** ownership on every request. Never trusts the client |
 | **Validation** | Immediate field feedback (name length, file type, size) | **Authoritative** validation of every input, limit, and path rule |
 | **Editing** | CodeMirror 6 editor, Markdown preview, debounced autosave, save-status indicator | Stores the draft (working change), enforces size limits, normalizes line endings |
@@ -135,7 +134,7 @@ varient/
 │       │   ├── api.js                 # fetch wrapper, error normalization
 │       │   ├── queryClient.js
 │       │   ├── queryKeys.js
-│       │   └── auth.js                # Better Auth client instance
+│       │   └── supabase.js            # Supabase Auth client
 │       ├── components/ui/             # shadcn/ui generated components
 │       ├── components/shared/         # app-level shared components
 │       └── features/
@@ -158,9 +157,9 @@ varient/
     │   ├── server.js                  # process entry: listen, graceful shutdown
     │   ├── app.js                     # builds the Express app (importable by tests)
     │   ├── config/env.js              # validated environment variables
+    │   ├── config/supabase.js         # Supabase Auth client
     │   ├── lib/
     │   │   ├── prisma.js
-    │   │   ├── auth.js                # Better Auth instance
     │   │   ├── logger.js
     │   │   └── errors.js              # AppError and error code catalogue
     │   ├── middleware/
@@ -211,7 +210,6 @@ request
   → requestId        (attach/propagate an ID; used in logs and error responses)
   → logger           (structured request log)
   → security headers (helmet) · body parsing with size limits
-  → /api/auth/*      → Better Auth handler (mounted BEFORE the JSON body parser) [verify]
   → /api/v1/*        → requireAuth → validate(params/query/body) → route → controller → service
   → notFound
   → errorHandler     (AppError → JSON envelope; unknown errors → 500, logged with request ID)
@@ -228,7 +226,7 @@ request
 
 ### 6.3 Authorization
 
-- `requireAuth` resolves the session and sets `req.user`. [verify: Better Auth's Node/Express session helper at implementation time]
+- `requireAuth` validates the bearer token with Supabase Auth, rejects unverified email addresses, and sets `req.user`. Verified email matching maps legacy Better Auth identities to their existing application user IDs.
 - Every project-scoped service call starts with `projectsService.getOwnedProject(userId, projectId)`.
 - A project that exists but belongs to someone else returns **404**, not 403, so project IDs cannot be probed.
 - Child resources (branches, commits, merge sessions) are always queried with `projectId` in the `where` clause, never by ID alone.
@@ -286,9 +284,10 @@ Environment variables, validated at startup. The process refuses to start if any
 | Variable | Purpose |
 |---|---|
 | `DATABASE_URL` | PostgreSQL connection string |
-| `BETTER_AUTH_SECRET` | Session signing secret |
-| `BETTER_AUTH_URL` | Public base URL of the API |
-| `CLIENT_ORIGIN` | Allowed origin (only needed if client and API are on different origins) |
+| `SUPABASE_URL` | Supabase project URL for API token validation |
+| `SUPABASE_ANON_KEY` | Supabase public anon/publishable key for API token validation |
+| `VITE_SUPABASE_URL` | Supabase project URL exposed to the browser client |
+| `VITE_SUPABASE_ANON_KEY` | Supabase public anon/publishable key exposed to the browser client |
 | `PORT` | API port (default `4000`) |
 | `NODE_ENV` | `development`, `test`, or `production` |
 | `LOG_LEVEL` | Logging verbosity |
@@ -303,7 +302,9 @@ Branch names are restricted to URL-safe characters (`a-z A-Z 0-9 . _ -`), so a b
 
 | Route | Page |
 |---|---|
-| `/login`, `/signup` | Authentication |
+| `/login`, `/signup` | Sign-in and signup |
+| `/auth/callback`, `/verify-email` | Supabase signup confirmation |
+| `/forgot-password`, `/reset-password` | Password recovery |
 | `/projects` | Project list and creation |
 | `/projects/:projectId/:branch/files` | Document list for the branch |
 | `/projects/:projectId/:branch/files/:name` | Editor with preview |
@@ -372,9 +373,9 @@ Query keys are centralized in `lib/queryKeys.js` so invalidation is predictable.
 
 ### 8.1 Conventions
 
-- Base path: `/api/v1`. Authentication endpoints live separately under `/api/auth/*` (Better Auth).
+- Base path: `/api/v1`. Supabase Auth endpoints are called directly by the browser SDK.
 - JSON request and response bodies. File upload uses `multipart/form-data` or a JSON body with `name` and `content` (decided in the documents task).
-- Cookie-based sessions. No tokens in local storage.
+- Supabase Auth owns browser sessions. API requests send the access token as a bearer token; the API verifies it with Supabase.
 - Resources are nested under `/projects/:projectId`.
 - Identifiers: projects, commits, and merge sessions by ID. Branches and documents by name within their project.
 - Lists that can grow (history) use **cursor pagination**: `?limit=50&cursor=<opaque>`. Response: `{ "items": [...], "nextCursor": "..." | null }`.
@@ -490,7 +491,7 @@ flowchart LR
 
 ### 9.2 Schema sketch
 
-> Illustrative only. The definitive `schema.prisma` is produced in the data model task. Better Auth's tables (user, session, account, verification) are generated by Better Auth's tooling and are not hand-designed here. [verify]
+> Illustrative only. Supabase owns authentication records in its `auth` schema. Varient keeps `public.users` as an application identity table so existing project ownership IDs remain stable.
 
 ```prisma
 model Project {
@@ -863,7 +864,7 @@ sequenceDiagram
 
 | Area | Design |
 |---|---|
-| Passwords and sessions | Handled by Better Auth (hashed credentials, cookie sessions). The app never stores or logs plain-text passwords. Cookie flags (`HttpOnly`, `Secure` in production, `SameSite`) confirmed in the auth task. [verify] |
+| Passwords and sessions | Handled by Supabase Auth. The app never stores or logs plain-text passwords. API bearer tokens are validated by Supabase; only public Supabase keys may be used in the client. |
 | Transport | HTTPS only in production. Enforced at the reverse proxy. HSTS enabled |
 | Authorization | Ownership checked in services, queries always scoped by `projectId` and owner (§6.3). Unknown or foreign resources return 404 |
 | Input validation | Server-side validation on every route: params, query, and body. Document names validated by `vcs/paths.js` |
@@ -871,7 +872,7 @@ sequenceDiagram
 | Content rules | Valid UTF-8 only, max 1 MB, NUL bytes rejected, line endings normalized to LF |
 | Markdown / XSS | Preview renders with raw HTML disabled. User content is never injected as HTML |
 | SQL injection | Prisma parameterization. Raw queries use tagged `$queryRaw` with parameters only. No string concatenation |
-| Rate limiting | Auth endpoints (Better Auth's built-in limiter and/or `express-rate-limit`), plus a looser global limit |
+| Rate limiting | Auth email delivery and password flows use Supabase Auth limits; API endpoints may add a looser global limit |
 | Body limits | `express.json({ limit })` slightly above 1 MB. Multipart limits for uploads |
 | Headers | `helmet` defaults. CORS disabled by default (same-origin, D12) |
 | Logging | Structured logs with request IDs. Never log document content, passwords, or session tokens |
@@ -929,7 +930,7 @@ Nothing here is installed by this document. Each addition is proposed for the ta
 |---|---|---|
 | `express`, `cors` (only if cross-origin), `helmet`, `express-rate-limit` | server | HTTP server, headers, rate limiting |
 | `prisma`, `@prisma/client` | server | ORM and migrations |
-| `better-auth` | server and client | Authentication |
+| `@supabase/supabase-js` | server and client | Supabase Auth and access-token validation |
 | `zod` | server (optionally client) | Request validation |
 | `pino` (and `pino-http`) | server | Structured logging |
 | `diff` | server | Line diff for hunks |
@@ -965,7 +966,7 @@ A health endpoint (`GET /api/health`) will report process and database connectiv
 | Snapshot storage grows with many commits | Blob deduplication means unchanged documents cost only a small entry row. Limits keep growth bounded (100 documents, 1 MB each) |
 | Recursive history queries slow on large projects | Indexed parent links, keyset pagination, and the 1,000-commit design target. Materialized generation numbers are a known later optimization |
 | Draft overwrites from two tabs | `baseUpdatedAt` check (`STALE_DRAFT`) |
-| Library API drift (Better Auth, Prisma, CodeMirror, diff libraries) | Items marked **[verify]** are checked against current docs at the start of each task. Library calls are wrapped behind our own small modules (`lib/auth.js`, `vcs/diff.js`, `vcs/merge.js`, `CodeEditor.jsx`) so a change touches one file |
+| Library API drift (Supabase Auth, Prisma, CodeMirror, diff libraries) | Items marked **[verify]** are checked against current docs at the start of each task. Library calls are wrapped behind small modules (`lib/supabase.js`, `vcs/diff.js`, `vcs/merge.js`, `CodeEditor.jsx`) |
 | Line-based diffs are noisy for prose | Acceptable for the MVP. Word-level highlighting inside changed lines is a contained later enhancement in the diff renderer |
 | Non-technical users find VCS concepts confusing | Plain-language labels, helper text, no staging area, safe defaults (draft kept on branch switch, restore never rewrites history) |
 
@@ -978,8 +979,8 @@ For planning only. Each task would be delivered and verified by you before the n
 | # | Task | Delivers |
 |---|---|---|
 | 1 | Project scaffolding and tooling | `client/` and `server/` skeletons, scripts, env handling, lint and format, health endpoint |
-| 2 | Database schema | Prisma schema, migrations, Better Auth tables |
-| 3 | Authentication | Better Auth on server, auth client, login and signup, route guards |
+| 2 | Database schema | Prisma schema, migrations, app identity table |
+| 3 | Authentication | Supabase Auth, verified-email ownership mapping, login, signup, reset, route guards |
 | 4 | Projects | Projects CRUD (API and UI) with limits and ownership checks |
 | 5 | **VCS core library** | `server/src/vcs/*` with comprehensive unit tests, no API yet |
 | 6 | Documents and working copy | Files API, collapse rules, document list UI |

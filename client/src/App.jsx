@@ -11,18 +11,24 @@ import {
 	useSearchParams,
 	useBlocker,
 } from 'react-router-dom';
-import { authClient } from './lib/auth-client.js';
+import { clearPasswordRecoverySession, hasPasswordRecoverySession, supabase } from './lib/supabase.js';
 import './styles.css';
 
 const MarkdownEditor = lazy(() => import('./components/MarkdownEditor.jsx'));
 
 async function apiRequest(path, { method = 'GET', body } = {}) {
+	const headers = body === undefined ? {} : { 'Content-Type': 'application/json' };
+	const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+	if (sessionError) throw new Error(sessionError.message || 'Unable to read the current session.');
+	if (sessionData.session?.access_token) {
+		headers.Authorization = `Bearer ${sessionData.session.access_token}`;
+	}
+
 	let response;
 	try {
 		response = await fetch(path, {
 			method,
-			credentials: 'include',
-			headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+			headers,
 			body: body === undefined ? undefined : JSON.stringify(body),
 		});
 	} catch {
@@ -44,6 +50,30 @@ async function apiRequest(path, { method = 'GET', body } = {}) {
 		throw error;
 	}
 	return result;
+}
+
+function useSupabaseSession() {
+	const [authState, setAuthState] = useState({ session: null, isPending: true, error: null, event: null });
+
+	useEffect(() => {
+		let active = true;
+		const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
+			if (active) setAuthState({ session, isPending: false, error: null, event });
+		});
+		supabase.auth.getSession()
+			.then(({ data, error }) => {
+				if (active) setAuthState((current) => ({ ...current, session: data.session, isPending: false, error }));
+			})
+			.catch((error) => {
+				if (active) setAuthState((current) => ({ ...current, session: null, isPending: false, error }));
+			});
+		return () => {
+			active = false;
+			subscription.unsubscribe();
+		};
+	}, []);
+
+	return authState;
 }
 
 function draftKey(userId, documentId, branchName = 'main') {
@@ -75,35 +105,55 @@ function downloadMarkdown(name, content) {
 
 function AuthForm({ mode }) {
 	const navigate = useNavigate();
-	const { data: session, isPending, refetch } = authClient.useSession();
+	const { session, isPending, error: sessionError } = useSupabaseSession();
 	const [name, setName] = useState('');
 	const [email, setEmail] = useState('');
 	const [password, setPassword] = useState('');
 	const [showPassword, setShowPassword] = useState(false);
 	const [error, setError] = useState('');
+	const [notice, setNotice] = useState('');
 	const [submitting, setSubmitting] = useState(false);
 	const isSignup = mode === 'signup';
 
 	useEffect(() => {
-		if (!isPending && session) navigate('/projects', { replace: true });
+		if (!isPending && session?.user?.email_confirmed_at) navigate('/projects', { replace: true });
 	}, [isPending, session, navigate]);
 
 	async function handleSubmit(event) {
 		event.preventDefault();
 		setError('');
+		setNotice('');
 		setSubmitting(true);
 
 		try {
-			const result = isSignup
-				? await authClient.signUp.email({ name, email, password })
-				: await authClient.signIn.email({ email, password });
-
-			if (result.error) {
-				setError(result.error.message || 'Authentication failed.');
-				return;
+			if (isSignup) {
+				const { data, error: signupError } = await supabase.auth.signUp({
+					email,
+					password,
+					options: {
+						data: { name },
+						emailRedirectTo: `${window.location.origin}/auth/callback`,
+					},
+				});
+				if (signupError) throw signupError;
+				if (data.session?.user.email_confirmed_at) {
+					navigate('/projects', { replace: true });
+				} else {
+					setNotice(`Check ${email} for the confirmation email to finish creating your account.`);
+				}
+			} else {
+				const { data, error: signInError } = await supabase.auth.signInWithPassword({ email, password });
+				if (signInError?.code === 'email_not_confirmed') {
+					setNotice('Verify your email address before signing in.');
+					return;
+				}
+				if (signInError) throw signInError;
+				if (!data.user.email_confirmed_at) {
+					setNotice('Verify your email address before signing in.');
+					return;
+				}
+				navigate('/projects', { replace: true });
 			}
-			await refetch();
-			navigate('/projects', { replace: true });
 		} catch (submitError) {
 			setError(submitError.message || 'Authentication failed.');
 		} finally {
@@ -137,7 +187,14 @@ function AuthForm({ mode }) {
 							</button>
 						</span>
 					</label>
+					{sessionError && <p className="error" role="alert">{sessionError.message}</p>}
 					{error && <p className="error" role="alert">{error}</p>}
+					{notice && (
+						<p className="success" role="status">
+							{notice} <Link to={`/verify-email?email=${encodeURIComponent(email)}`}>Resend confirmation email</Link>
+						</p>
+					)}
+					{!isSignup && <Link to={`/forgot-password?email=${encodeURIComponent(email)}`}>Forgot password?</Link>}
 					<button type="submit" disabled={submitting}>
 						{submitting ? 'Please wait…' : isSignup ? 'Create account' : 'Sign in'}
 					</button>
@@ -151,15 +208,215 @@ function AuthForm({ mode }) {
 	);
 }
 
+function AuthCallback() {
+	const navigate = useNavigate();
+	const { session, isPending, error } = useSupabaseSession();
+	const callbackParams = new URLSearchParams(window.location.hash.slice(1));
+	const callbackError = callbackParams.get('error_description')
+		?? new URLSearchParams(window.location.search).get('error_description');
+
+	useEffect(() => {
+		if (!isPending && session?.user?.email_confirmed_at) navigate('/projects', { replace: true });
+	}, [isPending, session, navigate]);
+
+	if (isPending) return <main className="centered"><p>Confirming your email…</p></main>;
+	return (
+		<main className="auth-page">
+			<section className="panel auth-panel">
+				<h1>Email confirmation</h1>
+				<p className="error" role="alert">
+					{error?.message || callbackError || 'This confirmation link is invalid or has expired. Request a new email and try again.'}
+				</p>
+				<Link to="/login">Continue to sign in</Link>
+			</section>
+		</main>
+	);
+}
+
+function VerifyEmailPage() {
+	const [searchParams] = useSearchParams();
+	const email = searchParams.get('email') ?? '';
+	const [notice, setNotice] = useState('');
+	const [error, setError] = useState('');
+	const [sending, setSending] = useState(false);
+
+	async function resendVerification() {
+		setSending(true);
+		setError('');
+		setNotice('');
+		try {
+			const { error: resendError } = await supabase.auth.resend({
+				type: 'signup',
+				email,
+				options: { emailRedirectTo: `${window.location.origin}/auth/callback` },
+			});
+			if (resendError) throw resendError;
+			setNotice('If this address has a pending account, a new confirmation email is on its way.');
+		} catch (resendError) {
+			setError(resendError.message || 'Unable to resend the confirmation email.');
+		} finally {
+			setSending(false);
+		}
+	}
+
+	return (
+		<main className="auth-page">
+			<section className="panel auth-panel">
+				<h1>Verify your email</h1>
+				<p className="muted">Confirm your email address before accessing Varient.</p>
+				{email ? (
+					<>
+						<p>{email}</p>
+						<button type="button" onClick={() => void resendVerification()} disabled={sending}>
+							{sending ? 'Sending…' : 'Resend confirmation email'}
+						</button>
+					</>
+				) : <p className="muted">Sign up again to request a confirmation email.</p>}
+				{notice && <p className="success" role="status">{notice}</p>}
+				{error && <p className="error" role="alert">{error}</p>}
+				<p className="auth-switch"><Link to="/login">Back to sign in</Link></p>
+			</section>
+		</main>
+	);
+}
+
+function ForgotPasswordPage() {
+	const [searchParams] = useSearchParams();
+	const [email, setEmail] = useState(searchParams.get('email') ?? '');
+	const [notice, setNotice] = useState('');
+	const [error, setError] = useState('');
+	const [submitting, setSubmitting] = useState(false);
+
+	async function sendResetEmail(event) {
+		event.preventDefault();
+		setSubmitting(true);
+		setError('');
+		setNotice('');
+		try {
+			const { error: resetError } = await supabase.auth.resetPasswordForEmail(email, {
+				redirectTo: `${window.location.origin}/reset-password`,
+			});
+			if (resetError) throw resetError;
+			setNotice('If an account exists for this address, a password reset email is on its way.');
+		} catch (resetError) {
+			setError(resetError.message || 'Unable to send a password reset email.');
+		} finally {
+			setSubmitting(false);
+		}
+	}
+
+	return (
+		<main className="auth-page">
+			<section className="panel auth-panel">
+				<h1>Forgot password?</h1>
+				<p className="muted">Enter your email and we’ll send a secure reset link.</p>
+				<form className="stack" onSubmit={sendResetEmail}>
+					<label>
+						Email
+						<input autoComplete="email" type="email" value={email} onChange={(event) => setEmail(event.target.value)} required />
+					</label>
+					{error && <p className="error" role="alert">{error}</p>}
+					{notice && <p className="success" role="status">{notice}</p>}
+					<button type="submit" disabled={submitting}>
+						{submitting ? 'Sending…' : 'Send reset email'}
+					</button>
+				</form>
+				<p className="auth-switch"><Link to="/login">Back to sign in</Link></p>
+			</section>
+		</main>
+	);
+}
+
+function ResetPasswordPage() {
+	const navigate = useNavigate();
+	const { session, isPending, error: sessionError, event } = useSupabaseSession();
+	const [recoveryReady, setRecoveryReady] = useState(hasPasswordRecoverySession);
+	const [password, setPassword] = useState('');
+	const [confirmPassword, setConfirmPassword] = useState('');
+	const [showPassword, setShowPassword] = useState(false);
+	const [error, setError] = useState('');
+	const [submitting, setSubmitting] = useState(false);
+
+	useEffect(() => {
+		if (event === 'PASSWORD_RECOVERY') setRecoveryReady(true);
+		if (event === 'SIGNED_OUT') setRecoveryReady(false);
+	}, [event]);
+
+	async function updatePassword(event) {
+		event.preventDefault();
+		setError('');
+		if (password !== confirmPassword) {
+			setError('The passwords do not match.');
+			return;
+		}
+		setSubmitting(true);
+		try {
+			const { error: updateError } = await supabase.auth.updateUser({ password });
+			if (updateError) throw updateError;
+			clearPasswordRecoverySession();
+			navigate('/projects', { replace: true });
+		} catch (updateError) {
+			setError(updateError.message || 'Unable to update your password.');
+		} finally {
+			setSubmitting(false);
+		}
+	}
+
+	if (isPending) return <main className="centered"><p>Checking your reset link…</p></main>;
+	if (sessionError) return <main className="centered"><p className="error" role="alert">{sessionError.message}</p></main>;
+	if (!session || !recoveryReady) {
+		return (
+			<main className="auth-page">
+				<section className="panel auth-panel">
+					<h1>Reset link unavailable</h1>
+					<p className="error" role="alert">This reset link is invalid or has expired. Request a new one to continue.</p>
+					<Link to="/forgot-password">Request another reset link</Link>
+				</section>
+			</main>
+		);
+	}
+
+	return (
+		<main className="auth-page">
+			<section className="panel auth-panel">
+				<h1>Choose a new password</h1>
+				<form className="stack" onSubmit={updatePassword}>
+					<label>
+						New password
+						<span className="auth-password-control">
+							<input type={showPassword ? 'text' : 'password'} autoComplete="new-password" value={password} onChange={(event) => setPassword(event.target.value)} minLength={8} required />
+							<button className="button-secondary" type="button" aria-pressed={showPassword} onClick={() => setShowPassword((visible) => !visible)}>
+								{showPassword ? 'Hide' : 'Show'}
+							</button>
+						</span>
+					</label>
+					<label>
+						Confirm new password
+						<input type={showPassword ? 'text' : 'password'} autoComplete="new-password" value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} minLength={8} required />
+					</label>
+					{error && <p className="error" role="alert">{error}</p>}
+					<button type="submit" disabled={submitting}>
+						{submitting ? 'Updating…' : 'Update password'}
+					</button>
+				</form>
+			</section>
+		</main>
+	);
+}
+
 function ProtectedRoute({ children }) {
-	const { data: session, isPending } = authClient.useSession();
+	const { session, isPending, error } = useSupabaseSession();
 	if (isPending) return <main className="centered"><p>Checking your session…</p></main>;
+	if (error) return <main className="centered"><p className="error" role="alert">{error.message}</p></main>;
 	if (!session) return <Navigate to="/login" replace />;
+	if (!session.user.email_confirmed_at) {
+		return <Navigate to={`/verify-email?email=${encodeURIComponent(session.user.email ?? '')}`} replace />;
+	}
 	return children;
 }
 
 function AppHeader({ title, backTo, backLabel }) {
-	const { data: session } = authClient.useSession();
+	const { session } = useSupabaseSession();
 	const navigate = useNavigate();
 	const [signingOut, setSigningOut] = useState(false);
 	const [error, setError] = useState('');
@@ -168,8 +425,8 @@ function AppHeader({ title, backTo, backLabel }) {
 		setSigningOut(true);
 		setError('');
 		try {
-			const result = await authClient.signOut();
-			if (result.error) throw new Error(result.error.message || 'Unable to sign out.');
+			const { error: signOutError } = await supabase.auth.signOut();
+			if (signOutError) throw new Error(signOutError.message || 'Unable to sign out.');
 			navigate('/login', { replace: true });
 		} catch (signOutError) {
 			setError(signOutError.message || 'Unable to sign out.');
@@ -590,8 +847,8 @@ function DocumentPage() {
 	const { projectId, documentId } = useParams();
 	const navigate = useNavigate();
 	const [searchParams, setSearchParams] = useSearchParams();
-	const { data: session } = authClient.useSession();
-	const userId = session?.user?.id;
+	const { session } = useSupabaseSession();
+	const [userId, setUserId] = useState(null);
 	const [document, setDocument] = useState(null);
 	const [branches, setBranches] = useState([]);
 	const [branchName, setBranchName] = useState(() => searchParams.get('branch') || 'main');
@@ -653,6 +910,27 @@ function DocumentPage() {
 			setSearchParams(branchName === 'main' ? {} : { branch: branchName }, { replace: true });
 		}
 	}, [branchName, searchParams, setSearchParams]);
+
+	useEffect(() => {
+		let active = true;
+		if (!session?.user?.id) {
+			setUserId(null);
+			return () => { active = false; };
+		}
+
+		setUserId(null);
+		apiRequest('/api/v1/me')
+			.then(({ user }) => {
+				if (active) setUserId(user.id);
+			})
+			.catch((loadError) => {
+				if (active) {
+					setError(loadError.message);
+					setLoading(false);
+				}
+			});
+		return () => { active = false; };
+	}, [session?.user?.id]);
 
 	useEffect(() => {
 		let active = true;
@@ -1986,6 +2264,10 @@ const router = createBrowserRouter(createRoutesFromElements(
 	<>
 		<Route path="/login" element={<AuthForm mode="login" />} />
 		<Route path="/signup" element={<AuthForm mode="signup" />} />
+		<Route path="/auth/callback" element={<AuthCallback />} />
+		<Route path="/verify-email" element={<VerifyEmailPage />} />
+		<Route path="/forgot-password" element={<ForgotPasswordPage />} />
+		<Route path="/reset-password" element={<ResetPasswordPage />} />
 		<Route path="/projects" element={<ProtectedRoute><ProjectsPage /></ProtectedRoute>} />
 		<Route path="/projects/:projectId" element={<ProtectedRoute><ProjectPage /></ProtectedRoute>} />
 		<Route path="/projects/:projectId/documents/:documentId/branches" element={<ProtectedRoute><BranchesPage /></ProtectedRoute>} />
