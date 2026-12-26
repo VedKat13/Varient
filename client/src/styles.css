@@ -705,6 +705,32 @@ textarea:focus {
 	margin: 0;
 }
 
+.merge-result-preview {
+	display: grid;
+	gap: 8px;
+	border: 1px solid #cbd6e8;
+	border-radius: 7px;
+	padding: 14px;
+	background: #f7f9fc;
+}
+
+.merge-result-preview h3,
+.merge-result-preview p {
+	margin: 0;
+}
+
+.merge-result-preview pre {
+	max-height: 45vh;
+	overflow: auto;
+	margin: 0;
+	border: 1px solid #e0e3e9;
+	border-radius: 6px;
+	padding: 12px;
+	background: #fff;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
 .merge-conflict {
 	display: grid;
 	gap: 12px;

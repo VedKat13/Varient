@@ -1196,6 +1196,7 @@ function BranchesPage() {
 	const fromCommits = getBranchHistory(fromBranch, commits);
 	const toBranch = branches.find(({ name }) => name === toBranchName);
 	const toCommits = getBranchHistory(toBranch, commits);
+	const mergeResultContent = getMergePreviewContent(mergePreview, mergeChoices);
 
 	useEffect(() => {
 		setSourceCommitId((current) => sourceCommits.some(({ id }) => id === current)
@@ -1609,6 +1610,13 @@ function BranchesPage() {
 												))}
 											</>
 										)}
+										{mergeResultContent !== null && (
+											<section className="merge-result-preview" aria-label="Proposed merged result">
+												<h3>Proposed merged result</h3>
+												<p className="muted">Review the exact content that will be saved in the merge commit.</p>
+												<pre>{mergeResultContent || '(empty document)'}</pre>
+											</section>
+										)}
 										{mergePreview.status !== 'UP_TO_DATE'
 											&& mergePreview.target.headCommitId && mergePreview.source.headCommitId
 											&& !mergePreview.tooLarge
@@ -1618,7 +1626,7 @@ function BranchesPage() {
 														Merge commit message
 														<input value={mergeMessage} onChange={(event) => setMergeMessage(event.target.value)} maxLength={500} required />
 													</label>
-													<button type="button" onClick={() => void applyBranchMerge()} disabled={merging}>
+													<button type="button" onClick={() => void applyBranchMerge()} disabled={merging || mergeResultContent === null}>
 														{merging ? 'Merging…' : 'Create merge commit'}
 													</button>
 												</>
@@ -1688,6 +1696,15 @@ function assembleMergePreview(preview, choices) {
 		else if (choice.type === 'CUSTOM' && choice.text) lines.push(...choice.text.replace(/\r\n?/g, '\n').split('\n'));
 	});
 	return lines.join('\n');
+}
+
+function getMergePreviewContent(preview, choices) {
+	if (!preview || preview.tooLarge || preview.status === 'UP_TO_DATE'
+		|| !preview.target.headCommitId || !preview.source.headCommitId) return null;
+	if (preview.clean) return preview.content;
+	if (!preview.regions.some((region) => region.type === 'conflict')) return null;
+	if (preview.regions.some((region, index) => region.type === 'conflict' && !choices[index]?.type)) return null;
+	return assembleMergePreview(preview, choices);
 }
 
 function getBranchHistory(branch, commits) {
