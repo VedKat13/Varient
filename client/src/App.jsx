@@ -465,6 +465,7 @@ function DocumentPage() {
 	const [historyError, setHistoryError] = useState('');
 	const [selectedCommit, setSelectedCommit] = useState(null);
 	const [snapshotLoading, setSnapshotLoading] = useState(false);
+	const [restoreCandidate, setRestoreCandidate] = useState(null);
 	const [restoringCommitId, setRestoringCommitId] = useState(null);
 	const [fromCommitId, setFromCommitId] = useState('');
 	const [toCommitId, setToCommitId] = useState('');
@@ -619,8 +620,10 @@ function DocumentPage() {
 		try {
 			const { commit } = await apiRequest(`/api/v1/documents/${documentId}/commits/${commitId}`);
 			setSelectedCommit(commit);
+			return commit;
 		} catch (loadError) {
 			setHistoryError(loadError.message);
+			return null;
 		} finally {
 			setSnapshotLoading(false);
 		}
@@ -784,12 +787,16 @@ function DocumentPage() {
 		}
 	}
 
-	async function restoreSnapshot(commit) {
+	async function previewRestore(commit) {
+		const snapshot = await inspectCommit(commit.id);
+		if (snapshot) setRestoreCandidate(snapshot);
+	}
+
+	async function restoreSnapshot() {
+		const commit = restoreCandidate;
+		if (!commit) return;
 		if (dirty || saveState !== 'saved' || conflict) {
 			setHistoryError('Save or resolve your current draft before restoring a snapshot.');
-			return;
-		}
-		if (!window.confirm(`Restore snapshot ${commit.hash.slice(0, 12)}? This creates a new commit and keeps the existing history.`)) {
 			return;
 		}
 		setRestoringCommitId(commit.id);
@@ -817,6 +824,7 @@ function DocumentPage() {
 			setError('');
 			setSaveState('saved');
 			setSelectedCommit(null);
+			setRestoreCandidate(null);
 			try {
 				clearLocalDraft(draftKey(userId, documentId, branchName));
 				setStorageWarning('');
@@ -1042,10 +1050,10 @@ function DocumentPage() {
 												<button
 													className="button-secondary"
 													type="button"
-													onClick={() => void restoreSnapshot(commit)}
+													onClick={() => void previewRestore(commit)}
 													disabled={dirty || saveState !== 'saved' || Boolean(conflict) || restoringCommitId !== null}
 												>
-													{restoringCommitId === commit.id ? 'Restoring…' : 'Restore'}
+													{restoringCommitId === commit.id ? 'Restoring…' : 'Preview restore'}
 												</button>
 											</div>
 										</li>
@@ -1063,6 +1071,33 @@ function DocumentPage() {
 										{selectedCommit.authorName} · {new Date(selectedCommit.createdAt).toLocaleString()} · <code>{selectedCommit.hash.trim()}</code>
 									</p>
 									<pre>{selectedCommit.content}</pre>
+								</div>
+							)}
+							{restoreCandidate && (
+								<div className="navigation-confirm-backdrop">
+									<section className="panel restore-preview" role="alertdialog" aria-modal="true" aria-labelledby="restore-preview-title">
+										<h2 id="restore-preview-title">Restore “{restoreCandidate.message}”?</h2>
+										<p className="commit-meta">
+											{restoreCandidate.authorName} · {new Date(restoreCandidate.createdAt).toLocaleString()} · <code>{restoreCandidate.hash.trim()}</code>
+										</p>
+										<p>Restoring will create a new commit on <strong>{branchName}</strong>. Existing history will remain unchanged.</p>
+										<div className="restore-preview-content">
+											<div>
+												<strong>Current saved draft</strong>
+												<pre>{document?.content ?? ''}</pre>
+											</div>
+											<div>
+												<strong>Selected snapshot</strong>
+												<pre>{restoreCandidate.content}</pre>
+											</div>
+										</div>
+										<div className="editor-actions">
+											<button className="button-secondary" type="button" onClick={() => setRestoreCandidate(null)} disabled={restoringCommitId !== null}>Cancel</button>
+											<button type="button" onClick={() => void restoreSnapshot()} disabled={restoringCommitId !== null}>
+												{restoringCommitId === restoreCandidate.id ? 'Restoring…' : 'Create restore commit'}
+											</button>
+										</div>
+									</section>
 								</div>
 							)}
 						</section>
