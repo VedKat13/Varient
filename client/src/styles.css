@@ -402,6 +402,36 @@ textarea:focus {
 	font-weight: 700;
 }
 
+.diff-commits {
+	display: grid;
+	gap: 8px;
+	border-bottom: 1px solid #e0e3e9;
+	padding: 10px 14px;
+	font-size: 0.82rem;
+}
+
+.diff-commits > span {
+	overflow-wrap: anywhere;
+}
+
+.commit-hash,
+.copy-hash-control {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+}
+
+.copy-hash-control button {
+	min-height: 28px;
+	padding: 0 8px;
+	font-size: 0.75rem;
+}
+
+.copy-hash-error {
+	color: #a52e32;
+	font-size: 0.78rem;
+}
+
 .diff-added-count {
 	color: #187044;
 }

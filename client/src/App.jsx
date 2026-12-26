@@ -1223,7 +1223,7 @@ function DocumentPage() {
 											<div className="commit-summary">
 												<strong>{commit.message}</strong>
 												<span className="commit-meta">
-													{commit.authorName} · {new Date(commit.createdAt).toLocaleString()} · <code>{commit.hash.trim()}</code>
+													{commit.authorName} · {new Date(commit.createdAt).toLocaleString()} · <span className="commit-hash"><code>{commit.hash.trim()}</code><CopyHashButton hash={commit.hash} /></span>
 												</span>
 											</div>
 											<div className="editor-actions">
@@ -1251,7 +1251,7 @@ function DocumentPage() {
 										<button className="button-secondary" type="button" onClick={() => setSelectedCommit(null)}>Close snapshot</button>
 									</div>
 									<p className="commit-meta">
-										{selectedCommit.authorName} · {new Date(selectedCommit.createdAt).toLocaleString()} · <code>{selectedCommit.hash.trim()}</code>
+										{selectedCommit.authorName} · {new Date(selectedCommit.createdAt).toLocaleString()} · <span className="commit-hash"><code>{selectedCommit.hash.trim()}</code><CopyHashButton hash={selectedCommit.hash} /></span>
 									</p>
 									<pre>{selectedCommit.content}</pre>
 								</div>
@@ -1261,7 +1261,7 @@ function DocumentPage() {
 									<section className="panel restore-preview" role="alertdialog" aria-modal="true" aria-labelledby="restore-preview-title">
 										<h2 id="restore-preview-title">Restore “{restoreCandidate.message}”?</h2>
 										<p className="commit-meta">
-											{restoreCandidate.authorName} · {new Date(restoreCandidate.createdAt).toLocaleString()} · <code>{restoreCandidate.hash.trim()}</code>
+											{restoreCandidate.authorName} · {new Date(restoreCandidate.createdAt).toLocaleString()} · <span className="commit-hash"><code>{restoreCandidate.hash.trim()}</code><CopyHashButton hash={restoreCandidate.hash} /></span>
 										</p>
 										<p>Restoring will create a new commit on <strong>{branchName}</strong>. Existing history will remain unchanged.</p>
 										<div className="restore-preview-content">
@@ -1616,10 +1616,12 @@ function BranchesPage() {
 														<h3>{branch.name}</h3>
 														<p className="commit-meta">
 															Head: {branch.headCommit?.message ?? 'No commit'} · {branch.headCommit?.hash?.trim().slice(0, 12) ?? '—'}
+															{branch.headCommit && <> <CopyHashButton hash={branch.headCommit.hash} /></>}
 														</p>
 														{origin && (
 															<p className="commit-meta">
 																Started from {branch.createdFromBranch?.name ?? origin.branch.name} · {origin.message} · {origin.hash.trim().slice(0, 12)}
+																{' '}<CopyHashButton hash={origin.hash} />
 															</p>
 														)}
 													</div>
@@ -1683,7 +1685,7 @@ function BranchesPage() {
 																<span className="commit-meta">
 																	{commit.isInherited ? 'Inherited' : 'Unique to this branch'} · {commit.branchName} · {commit.authorName} · {new Date(commit.createdAt).toLocaleString()}
 																</span>
-																<code>{commit.hash.trim()}</code>
+																<span className="commit-hash"><code>{commit.hash.trim()}</code><CopyHashButton hash={commit.hash} /></span>
 															</li>
 														))}
 													</ul>
@@ -1908,6 +1910,36 @@ function getBranchHistory(branch, commits) {
 		.map((commit) => ({ ...commit, isInherited: commit.branchName !== branch.name }));
 }
 
+function CopyHashButton({ hash }) {
+	const [copied, setCopied] = useState(false);
+	const [error, setError] = useState('');
+	const resetTimer = useRef(null);
+
+	useEffect(() => () => window.clearTimeout(resetTimer.current), []);
+
+	async function copyHash() {
+		setError('');
+		setCopied(false);
+		window.clearTimeout(resetTimer.current);
+		try {
+			await navigator.clipboard.writeText(hash.trim());
+			setCopied(true);
+			resetTimer.current = window.setTimeout(() => setCopied(false), 1500);
+		} catch {
+			setError('Clipboard access failed.');
+		}
+	}
+
+	return (
+		<span className="copy-hash-control">
+			<button className="button-secondary" type="button" onClick={() => void copyHash()} aria-label={`Copy commit hash ${hash.trim()}`}>
+				{copied ? 'Copied' : 'Copy hash'}
+			</button>
+			{error && <span className="copy-hash-error" role="alert">{error}</span>}
+		</span>
+	);
+}
+
 function CommitDiffViewer({ comparison }) {
 	return (
 		<div className="diff-viewer" aria-label="Commit comparison">
@@ -1919,6 +1951,10 @@ function CommitDiffViewer({ comparison }) {
 					<span className="diff-added-count">+{comparison.addedLines}</span>
 					<span className="diff-removed-count">−{comparison.removedLines}</span>
 				</span>
+			</div>
+			<div className="diff-commits">
+				<span>From <code>{comparison.from.hash.trim()}</code> <CopyHashButton hash={comparison.from.hash} /></span>
+				<span>To <code>{comparison.to.hash.trim()}</code> <CopyHashButton hash={comparison.to.hash} /></span>
 			</div>
 			{comparison.parts.length === 0 ? (
 				<p className="empty-state">The snapshots are identical.</p>
