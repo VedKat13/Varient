@@ -63,7 +63,7 @@ test('projects move to trash and restore without deleting their data', async () 
 test('permanently deleting a trashed project removes its complete commit graph', async () => {
 	const projects = [{ id: 'project', ownerId, trashedAt: new Date() }];
 	const documents = [{ id: 'document', projectId: 'project' }];
-	const branches = [{ id: 'branch', documentId: 'document' }];
+	const branches = [{ id: 'branch', documentId: 'document', headCommitId: 'head' }];
 	const commits = [
 		{ id: 'root', branchId: 'branch', firstParentId: null, secondParentId: null },
 		{ id: 'child', branchId: 'branch', firstParentId: 'root', secondParentId: null },
@@ -92,9 +92,16 @@ test('permanently deleting a trashed project removes its complete commit graph',
 			async findMany({ where }) {
 				return branches.filter(({ documentId }) => where.documentId.in.includes(documentId));
 			},
+			async updateMany({ where, data }) {
+				for (const branch of branches) {
+					if (where.id.in.includes(branch.id)) Object.assign(branch, data);
+				}
+				return { count: branches.filter(({ id }) => where.id.in.includes(id)).length };
+			},
 		},
 		commit: {
 			async deleteMany({ where }) {
+				assert.equal(branches.every(({ headCommitId }) => headCommitId === null), true);
 				const targetCommits = commits.filter(({ branchId }) => where.branchId.in.includes(branchId));
 				const targetIds = new Set(targetCommits.map(({ id }) => id));
 				assert.equal(targetCommits.every((commit) =>

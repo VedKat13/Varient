@@ -147,6 +147,10 @@ async function deleteProjectCommits(transaction, projectId) {
 	});
 	if (branches.length === 0) return;
 
+	await transaction.branch.updateMany({
+		where: { id: { in: branches.map(({ id }) => id) } },
+		data: { headCommitId: null },
+	});
 	await transaction.commit.deleteMany({
 		where: { branchId: { in: branches.map(({ id }) => id) } },
 	});
