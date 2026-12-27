@@ -10,7 +10,7 @@ Varient is a version control app for Markdown writing. Keep a history of each do
 
 | Term | In plain words |
 | --- | --- |
-| Draft | The text you are editing. It saves automatically. |
+| Draft | The text you are editing. Autosave is optional; you can also save manually. |
 | Commit | A named version that never changes. |
 | Branch | A separate line of work on the same document. |
 | Merge | Bringing one branch's changes into another. |
@@ -32,11 +32,11 @@ Varient is a version control app for Markdown writing. Keep a history of each do
 - Projects and documents with search and sorting.
 - Trash, `.md` and `.txt` import, and project ZIP export.
 
-### Catch 🚧 in progress
+### Catch
 Paste a link or note on one device and pick it up on another. Each item is private to you and expires after one hour.
 
-### Install as an app 🚧 in progress
-Add Varient to your home screen on Android or iPhone, with a shortcut to Catch. Sharing straight into Catch is planned for Android.
+### Install as an app
+Install Varient on Android or add it to your iPhone home screen, with a shortcut to Catch. On supported Android browsers, share text or links straight into Catch and confirm before saving.
 
 ## Design
 
@@ -96,10 +96,7 @@ Run the server tests with `npm test --workspace=@varient/server`.
 
 ## Deploy to Vercel
 
-1. Push the repository to GitHub.
-2. In Vercel, import it from the repository root.
-3. Add the environment variables above.
-4. Deploy, then add your Vercel address to Supabase under Authentication → URL Configuration.
+See [the Vercel and PWA setup guide](docs/VERCEL_SETUP.md) for project settings, environment variables, Supabase redirects, the migration command, and install checks.
 
 ## Security
 

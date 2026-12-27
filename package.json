@@ -10,10 +10,12 @@
     "dev": "concurrently --kill-others --names client,server \"npm run dev --workspace=@varient/client\" \"npm run dev --workspace=@varient/server\"",
     "dev:client": "npm run dev --workspace=@varient/client",
     "dev:server": "npm run dev --workspace=@varient/server",
-    "build": "npm run build --workspace=@varient/client",
+    "build": "npm run prisma:generate && npm run build --workspace=@varient/client",
     "start": "npm run start --workspace=@varient/server",
     "prisma:validate": "prisma validate --schema server/prisma/schema.prisma",
+    "prisma:generate": "prisma generate --schema server/prisma/schema.prisma",
     "prisma:migrate": "prisma migrate dev --schema server/prisma/schema.prisma",
+    "prisma:migrate:deploy": "prisma migrate deploy --schema server/prisma/schema.prisma",
     "prisma:migrate:status": "prisma migrate status --schema server/prisma/schema.prisma"
   },
   "devDependencies": {

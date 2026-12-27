@@ -21,7 +21,7 @@ async function cleanupExpiredTrash() {
 	}
 }
 
-const server = createApp().listen(env.port, () => {
+const server = createApp({ serveClient: env.nodeEnv === 'production' }).listen(env.port, () => {
   console.log(`Varient API listening on http://localhost:${env.port}`);
 });
 void cleanupExpiredTrash();

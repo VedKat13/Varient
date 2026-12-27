@@ -4,6 +4,7 @@ import { useSupabaseSession } from '../../hooks/useSupabaseSession.js';
 import { supabase } from '../../lib/supabase.js';
 import { apiRequest } from '../../services/api.js';
 import TopBar from './TopBar.jsx';
+import PwaInstallControl from './PwaInstallControl.jsx';
 
 export default function AppShell({
 	projectId,
@@ -22,6 +23,18 @@ export default function AppShell({
 	const [sidebarOpen, setSidebarOpen] = useState(false);
 	const [signingOut, setSigningOut] = useState(false);
 	const [signOutError, setSignOutError] = useState('');
+	const [online, setOnline] = useState(() => navigator.onLine);
+
+	useEffect(() => {
+		const markOnline = () => setOnline(true);
+		const markOffline = () => setOnline(false);
+		window.addEventListener('online', markOnline);
+		window.addEventListener('offline', markOffline);
+		return () => {
+			window.removeEventListener('online', markOnline);
+			window.removeEventListener('offline', markOffline);
+		};
+	}, []);
 
 	useEffect(() => {
 		let active = true;
@@ -157,9 +170,14 @@ export default function AppShell({
 				<TopBar
 					breadcrumbs={breadcrumbs}
 					branchMenu={branchMenu}
-					actions={topBarActions}
+					actions={<>{topBarActions}<PwaInstallControl /></>}
 					onOpenSidebar={() => setSidebarOpen(true)}
 				/>
+				{!online && (
+					<div className="offline-banner" role="status">
+						You’re offline. Catch and server changes need a connection; reconnect to sync.
+					</div>
+				)}
 				{children}
 			</div>
 		</div>
