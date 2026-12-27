@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import AppShell from '../../components/layout/AppShell.jsx';
 import DocumentBranchStory from '../../components/DocumentBranchStory.jsx';
+import CatchPanel from './CatchPanel.jsx';
 import Dialog from '../../components/ui/Dialog.jsx';
 import { formatRelativeTime } from '../../lib/formatTime.js';
 import { apiRequest } from '../../services/api.js';
@@ -126,6 +127,10 @@ export default function ProjectsPage() {
 						{!showTrash && <span className="hash-chip">{projects.length} project{projects.length === 1 ? '' : 's'}</span>}
 					</div>
 				</div>
+
+				{!showTrash && (
+					<CatchPanel />
+				)}
 
 				{!showTrash && (
 					<div className="dashboard-story-band">

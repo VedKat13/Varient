@@ -1,14 +1,18 @@
 import express from 'express';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { checkDatabase, prisma } from './config/database.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import { requireAuth } from './middleware/requireAuth.js';
 import { createDocumentRouter } from './routes/documents.js';
 import { createProjectRouter } from './routes/projects.js';
+import { createCatchRouter } from './routes/catch.js';
 
 export function createApp({
 	prismaClient = prisma,
 	authMiddleware = requireAuth,
 	databaseCheck = checkDatabase,
+	serveClient = false,
 } = {}) {
 	const app = express();
 	const standardJsonParser = express.json({ limit: '1mb' });
@@ -43,7 +47,21 @@ export function createApp({
 	});
 
 	app.use('/api/v1/projects', createProjectRouter(prismaClient, authMiddleware));
+	app.use('/api/v1/catch', createCatchRouter(prismaClient, authMiddleware));
 	app.use('/api/v1', createDocumentRouter(prismaClient, authMiddleware));
+	if (serveClient) {
+		const clientOutputDirectory = resolve(dirname(fileURLToPath(import.meta.url)), '../../public');
+		app.use(express.static(clientOutputDirectory, { index: false }));
+		app.use((request, response, next) => {
+			if (request.method !== 'GET' || request.path === '/api' || request.path.startsWith('/api/')) {
+				next();
+				return;
+			}
+			response.sendFile(resolve(clientOutputDirectory, 'index.html'), (error) => {
+				if (error) next(error);
+			});
+		});
+	}
 	app.use((_request, response) => {
 		response.status(404).json({
 			error: { code: 'NOT_FOUND', message: 'Route not found.' },

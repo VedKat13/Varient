@@ -5,6 +5,7 @@ import { buildHistoryGraph } from '../src/lib/historyGraph.js';
 import { createZip } from '../src/lib/zip.js';
 import { parseMarkdownPreview, sanitizeMarkdownHref } from '../src/lib/markdownPreview.js';
 import { assembleMergePreview, getMergePreviewContent, getMergePreviewDraft } from '../src/lib/mergePreview.js';
+import { formatCatchCountdown, splitCatchLinks } from '../src/lib/catchFormatting.js';
 
 const commits = [
 	{ id: 'c4', branchName: 'main', firstParentId: 'c2', secondParentId: 'c3', message: 'Merge feature' },
@@ -154,4 +155,18 @@ test('Markdown preview parses headings outside code and treats raw HTML as text'
 	assert.equal(sanitizeMarkdownHref('javascript:alert(1)'), null);
 	assert.equal(sanitizeMarkdownHref('https://example.com'), 'https://example.com');
 	assert.equal(sanitizeMarkdownHref('//example.com'), null);
+});
+
+test('Catch links expose only safe HTTP and HTTPS URLs while preserving note text', () => {
+	assert.deepEqual(splitCatchLinks('see https://example.test/a?q=1, then javascript:alert(1)'), [
+		{ type: 'text', value: 'see ' },
+		{ type: 'link', value: 'https://example.test/a?q=1', href: 'https://example.test/a?q=1' },
+		{ type: 'text', value: ', then javascript:alert(1)' },
+	]);
+	assert.deepEqual(splitCatchLinks('http://['), [{ type: 'text', value: 'http://[' }]);
+});
+
+test('Catch countdown formats remaining time from server expiry', () => {
+	assert.equal(formatCatchCountdown('2026-01-01T01:00:00.000Z', Date.parse('2026-01-01T00:00:00.000Z')), '60:00');
+	assert.equal(formatCatchCountdown('2026-01-01T00:00:01.000Z', Date.parse('2026-01-01T00:00:01.000Z')), '0:00');
 });

@@ -76,6 +76,22 @@ if (!testDatabaseUrl) {
 		initialCommitId = branches[0].headCommitId;
 	});
 
+	test('Catch storage has RLS enabled and cannot be read with Supabase public roles', async () => {
+		const result = await pool.query(`
+			SELECT
+				c.relrowsecurity AS rls_enabled,
+				has_table_privilege('anon', 'public.catch_items', 'SELECT') AS anon_can_read,
+				has_table_privilege('authenticated', 'public.catch_items', 'SELECT') AS authenticated_can_read
+			FROM pg_class c
+			JOIN pg_namespace n ON n.oid = c.relnamespace
+			WHERE n.nspname = 'public' AND c.relname = 'catch_items'
+		`);
+		assert.equal(result.rowCount, 1);
+		assert.equal(result.rows[0].rls_enabled, true);
+		assert.equal(result.rows[0].anon_can_read, false);
+		assert.equal(result.rows[0].authenticated_can_read, false);
+	});
+
 	after(async () => {
 		if (prisma) {
 			if (userId) await prisma.user.deleteMany({ where: { id: userId } });

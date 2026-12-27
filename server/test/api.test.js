@@ -57,6 +57,48 @@ test('GET /api/v1/me returns the authenticated application identity', async () =
 	});
 });
 
+test('Catch lists only the signed-in user’s unexpired items in newest-first order', async () => {
+	const now = Date.now();
+	store.catchItems.splice(0, store.catchItems.length,
+		{ id: '00000000-0000-4000-8000-000000000001', userId: userOne, content: 'older', createdAt: new Date(now - 1000), expiresAt: new Date(now + 60000) },
+		{ id: '00000000-0000-4000-8000-000000000002', userId: userOne, content: 'newer', createdAt: new Date(now), expiresAt: new Date(now + 60000) },
+		{ id: '00000000-0000-4000-8000-000000000003', userId: userOne, content: 'expired', createdAt: new Date(now - 7200000), expiresAt: new Date(now - 3600000) },
+		{ id: '00000000-0000-4000-8000-000000000004', userId: userTwo, content: 'private', createdAt: new Date(now), expiresAt: new Date(now + 60000) });
+
+	const response = await request('/api/v1/catch', { userId: userOne });
+	assert.equal(response.status, 200);
+	assert.deepEqual((await response.json()).items.map(({ content }) => content), ['newer', 'older']);
+});
+
+test('Catch creates server-expiring items, enforces content and item limits, and deletes only owned items', async () => {
+	let response = await request('/api/v1/catch', { method: 'POST', userId: userOne, body: { content: 'https://example.test/path' } });
+	assert.equal(response.status, 201);
+	const { item } = await response.json();
+	assert.equal(item.content, 'https://example.test/path');
+	assert.ok(new Date(item.expiresAt).getTime() - new Date(item.createdAt).getTime() >= 3599000);
+
+	response = await request('/api/v1/catch', { method: 'POST', userId: userOne, body: { content: 'x'.repeat(10001) } });
+	assert.equal(response.status, 400);
+
+	for (let index = store.catchItems.length; index < 20; index += 1) {
+		store.catchItems.push({
+			id: `00000000-0000-4000-8000-${String(index + 1).padStart(12, '0')}`,
+			userId: userOne,
+			content: 'active',
+			createdAt: new Date(),
+			expiresAt: new Date(Date.now() + 60000),
+		});
+	}
+	response = await request('/api/v1/catch', { method: 'POST', userId: userOne, body: { content: 'one too many' } });
+	assert.equal(response.status, 409);
+	assert.equal((await response.json()).error.code, 'CATCH_LIMIT_REACHED');
+
+	response = await request(`/api/v1/catch/${item.id}`, { method: 'DELETE', userId: userTwo });
+	assert.equal(response.status, 404);
+	response = await request(`/api/v1/catch/${item.id}`, { method: 'DELETE', userId: userOne });
+	assert.equal(response.status, 204);
+});
+
 test('POST /api/v1/projects creates projects for the authenticated user', async () => {
 	const response = await request('/api/v1/projects', {
 		method: 'POST',
@@ -855,6 +897,9 @@ test('branch management renames owned branches and only deletes branches without
 
 test('project and document endpoints require authentication and validate UUIDs', async () => {
 	const paths = [
+		['GET', '/api/v1/catch'],
+		['POST', '/api/v1/catch'],
+		['DELETE', '/api/v1/catch/00000000-0000-4000-8000-000000000001'],
 		['GET', '/api/v1/projects'],
 		['POST', '/api/v1/projects'],
 		['GET', `/api/v1/projects/${projectId}`],
@@ -914,6 +959,7 @@ function createMemoryPrisma() {
 	const documents = [];
 	const branches = [];
 	const commits = [];
+	const catchItems = [];
 	const projectMatches = (project, where = {}) =>
 		(!where.id || project.id === where.id)
 		&& (!where.ownerId || project.ownerId === where.ownerId)
@@ -1136,6 +1182,30 @@ function createMemoryPrisma() {
 				commits.splice(index, 1);
 			},
 		},
+		catchItem: {
+			async findMany({ where }) {
+				return catchItems
+					.filter((item) => item.userId === where.userId && item.expiresAt > where.expiresAt.gt)
+					.sort((left, right) => right.createdAt - left.createdAt || right.id.localeCompare(left.id));
+			},
+			async count({ where }) {
+				return catchItems.filter((item) => item.userId === where.userId && item.expiresAt > where.expiresAt.gt).length;
+			},
+			async create({ data }) {
+				const item = {
+					id: `00000000-0000-4000-8000-${String(catchItems.length + 1).padStart(12, '0')}`,
+					...data,
+				};
+				catchItems.push(item);
+				return item;
+			},
+			async deleteMany({ where }) {
+				const index = catchItems.findIndex((item) => item.id === where.id && item.userId === where.userId);
+				if (index < 0) return { count: 0 };
+				catchItems.splice(index, 1);
+				return { count: 1 };
+			},
+		},
 	};
 	function relationCommit(commitId) {
 		const commit = commits.find((entry) => entry.id === commitId);
@@ -1192,8 +1262,9 @@ function createMemoryPrisma() {
 				secondParentId: null,
 				createdAt: new Date('2026-01-01T00:00:00.000Z'),
 			});
+		catchItems.splice(0, catchItems.length);
 	};
 	reset();
 
-	return { prisma, projects, documents, branches, commits, reset };
+	return { prisma, projects, documents, branches, commits, catchItems, reset };
 }
