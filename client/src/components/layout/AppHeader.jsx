@@ -31,7 +31,7 @@ export default function AppHeader({ title, backTo, backLabel }) {
 					<h1>{title}</h1>
 				</div>
 				<div className="account-actions">
-					<span className="muted">{session?.user?.email}</span>
+					<Link className="muted" to="/profile">{session?.user?.email}</Link>
 					<button className="button-secondary" type="button" onClick={signOut} disabled={signingOut}>
 						{signingOut ? 'Signing out…' : 'Sign out'}
 					</button>

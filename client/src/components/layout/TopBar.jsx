@@ -35,7 +35,10 @@ export default function TopBar({
 				</nav>
 				{branchMenu}
 			</div>
-			{actions && <div className="topbar-right">{actions}</div>}
+			<div className="topbar-right">
+				{actions}
+				<Link className="crumb-link" to="/profile">Profile</Link>
+			</div>
 		</header>
 	);
 }

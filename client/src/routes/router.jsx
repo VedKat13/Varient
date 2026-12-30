@@ -12,6 +12,7 @@ import DocumentPage from '../features/documents/DocumentPage.jsx';
 import ProjectPage from '../features/documents/ProjectPage.jsx';
 import ComparePage from '../features/versions/ComparePage.jsx';
 import HistoryPage from '../features/versions/HistoryPage.jsx';
+import ProfilePage from '../features/profile/ProfilePage.jsx';
 
 export const router = createBrowserRouter(createRoutesFromElements(
 	<>
@@ -21,6 +22,7 @@ export const router = createBrowserRouter(createRoutesFromElements(
 		<Route path="/verify-email" element={<VerifyEmailPage />} />
 		<Route path="/forgot-password" element={<ForgotPasswordPage />} />
 		<Route path="/reset-password" element={<ResetPasswordPage />} />
+		<Route path="/profile" element={<ProtectedRoute><ProfilePage /></ProtectedRoute>} />
 		<Route path="/projects" element={<ProtectedRoute><ProjectsPage /></ProtectedRoute>} />
 		<Route path="/projects/:projectId" element={<ProtectedRoute><ProjectPage /></ProtectedRoute>} />
 		<Route path="/projects/:projectId/documents/:documentId/history" element={<ProtectedRoute><HistoryPage /></ProtectedRoute>} />
