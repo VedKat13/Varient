@@ -42,7 +42,7 @@ model Document {
   id           String   @id @default(uuid()) @db.Uuid
   projectId    String   @map("project_id") @db.Uuid
   name         String
-  draftContent String   @default("") @map("draft_content")
+  draftContentHash String @default("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855") @map("draft_content_hash") @db.Char(64)
   createdAt    DateTime @default(now()) @map("created_at")
   updatedAt    DateTime @updatedAt @map("updated_at")
 
@@ -58,7 +58,7 @@ model Branch {
   id           String   @id @default(uuid()) @db.Uuid
   documentId   String   @map("document_id") @db.Uuid
   name         String
-  draftContent String   @default("") @map("draft_content")
+  draftContentHash String @default("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855") @map("draft_content_hash") @db.Char(64)
   updatedAt    DateTime @updatedAt @map("updated_at")
   headCommitId String?  @map("head_commit_id") @db.Uuid
   createdFromCommitId String? @map("created_from_commit_id") @db.Uuid
@@ -82,7 +82,7 @@ model Branch {
 model Commit {
   id             String   @id @default(uuid()) @db.Uuid
   branchId       String   @map("branch_id") @db.Uuid
-  content        String   @db.Text
+  contentHash    String   @map("content_hash") @db.Char(64)
   hash           String   @db.Char(64)
   message        String
   authorId       String   @map("author_id")

@@ -17,7 +17,7 @@ export function listDocuments(prisma) {
 			request.user.id,
 			request.params.projectId,
 		);
-		response.json({ documents: result.map(documents.toDocumentResponse) });
+		response.json({ documents: await Promise.all(result.map((document) => documents.toDocumentResponse(document, request.user.id))) });
 	};
 }
 
@@ -29,7 +29,7 @@ export function createDocument(prisma) {
 			request.params.projectId,
 			request.body,
 		);
-		response.status(201).json({ document: documents.toDocumentResponse(document) });
+		response.status(201).json({ document: await documents.toDocumentResponse(document, request.user.id) });
 	};
 }
 
@@ -40,7 +40,7 @@ export function getDocument(prisma) {
 			request.user.id,
 			request.params.documentId,
 		);
-		response.json({ document: documents.toDocumentResponse(document) });
+		response.json({ document: await documents.toDocumentResponse(document, request.user.id) });
 	};
 }
 
@@ -52,7 +52,7 @@ export function updateDocument(prisma) {
 			request.params.documentId,
 			request.body,
 		);
-		response.json({ document: documents.toDocumentResponse(document) });
+		response.json({ document: await documents.toDocumentResponse(document, request.user.id) });
 	};
 }
 

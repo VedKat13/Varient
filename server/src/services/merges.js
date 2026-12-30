@@ -7,6 +7,7 @@ import {
 } from '../lib/requestValidation.js';
 import { classifyHeads, findMergeBases } from '../vcs/mergeBase.js';
 import { assembleMergeRegions, MAX_DOCUMENT_BYTES, mergeText } from '../vcs/mergeText.js';
+import { readContent, storeContent } from './contentStore.js';
 
 const MAX_VIRTUAL_BASE_DEPTH = 8;
 const MAX_VIRTUAL_BASE_COUNT = 32;
@@ -62,12 +63,13 @@ export async function completeMerge(prisma, ownerId, authorName, documentId, inp
 		if (automaticMerge.clean && Buffer.byteLength(body.content, 'utf8') > MAX_DOCUMENT_BYTES) {
 			throw new HttpError(413, 'MERGE_TOO_LARGE', 'Merged content exceeds the 1 MB document limit.');
 		}
+		const contentHash = await storeContent(ownerId, body.content);
 		const commit = await transaction.commit.create({
 			data: {
 				id: randomUUID(),
 				branchId: target.id,
-				content: body.content,
-				hash: createHash('sha256').update(body.content, 'utf8').digest('hex'),
+				contentHash,
+				hash: contentHash,
 				message,
 				authorId: ownerId,
 				authorName,
@@ -82,7 +84,7 @@ export async function completeMerge(prisma, ownerId, authorName, documentId, inp
 				headCommitId: expectedTargetHeadId,
 				updatedAt: expectedTargetUpdatedAt,
 			},
-			data: { headCommitId: commit.id, draftContent: body.content, updatedAt },
+			data: { headCommitId: commit.id, draftContentHash: contentHash, updatedAt },
 		});
 		if (changed.count !== 1) throw staleMergeError();
 
@@ -90,7 +92,7 @@ export async function completeMerge(prisma, ownerId, authorName, documentId, inp
 			const documentUpdate = await transaction.document.updateMany({
 				where: { id: document.id, updatedAt: document.updatedAt },
 				data: {
-					draftContent: body.content,
+					draftContentHash: contentHash,
 					updatedAt: new Date(Math.max(Date.now(), document.updatedAt.getTime() + 1)),
 				},
 			});
@@ -99,7 +101,7 @@ export async function completeMerge(prisma, ownerId, authorName, documentId, inp
 
 		return {
 			commit,
-			branch: { ...target, headCommitId: commit.id, draftContent: body.content, updatedAt },
+			branch: { ...target, headCommitId: commit.id, draftContentHash: contentHash, updatedAt },
 			merge: {
 				targetBranchName,
 				sourceBranchName,
@@ -210,7 +212,7 @@ async function loadMergeState(prisma, ownerId, documentId, options) {
 		select: {
 			id: true,
 			branchId: true,
-			content: true,
+			contentHash: true,
 			hash: true,
 			message: true,
 			authorId: true,
@@ -220,7 +222,12 @@ async function loadMergeState(prisma, ownerId, documentId, options) {
 			createdAt: true,
 		},
 	});
-	const graph = new Map(commits.map((commit) => [commit.id, commit]));
+	const graph = new Map(await Promise.all(commits.map(async (commit) => [
+		commit.id,
+		{ ...commit, content: await readContent(ownerId, commit.contentHash.trim()) },
+	])));
+	target.draftContent = await readContent(ownerId, target.draftContentHash.trim());
+	source.draftContent = await readContent(ownerId, source.draftContentHash.trim());
 	validateCommitGraph(graph, target.headCommitId, source.headCommitId);
 	return {
 		document,

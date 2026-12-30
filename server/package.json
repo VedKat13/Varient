@@ -6,6 +6,7 @@
 	"scripts": {
 		"dev": "node --watch src/server.js",
 		"start": "node src/server.js",
+		"storage:migrate": "node scripts/migrate-content-to-storage.js",
 		"test": "node --test"
 	},
 	"dependencies": {

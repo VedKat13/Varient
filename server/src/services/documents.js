@@ -11,6 +11,7 @@ import {
 	validateAllowedFields,
 	validateName,
 } from '../lib/requestValidation.js';
+import { readContent, storeContent } from './contentStore.js';
 
 const documentFields = ['name', 'content'];
 const documentUpdateFields = [...documentFields, 'expectedUpdatedAt'];
@@ -28,11 +29,12 @@ export async function createDocument(prisma, ownerId, projectId, input) {
 	validateAllowedFields(body, documentFields);
 	const name = validateName(body.name, 'Document name');
 	const content = validateContent(body.content);
+	const draftContentHash = await storeContent(ownerId, content);
 
 	await getOwnedProject(prisma, ownerId, projectId);
 	try {
 		return await prisma.document.create({
-			data: { projectId, name, draftContent: content },
+			data: { projectId, name, draftContentHash },
 		});
 	} catch (error) {
 		if (error?.code === 'P2002') throw nameTakenError('document');
@@ -57,7 +59,7 @@ export async function updateDocument(prisma, ownerId, documentId, input) {
 
 	const data = {};
 	if ('name' in body) data.name = validateName(body.name, 'Document name');
-	if ('content' in body) data.draftContent = validateContent(body.content);
+	if ('content' in body) data.draftContentHash = await storeContent(ownerId, validateContent(body.content));
 
 	try {
 		return await prisma.$transaction(async (transaction) => {
@@ -73,7 +75,7 @@ export async function updateDocument(prisma, ownerId, documentId, input) {
 			if (updatedDocuments.length !== 1) {
 				const latestDocument = await findOwnedDocument(transaction, ownerId, document.id);
 				if (!latestDocument) throw notFoundError('Document');
-				throw versionConflictError(toDocumentResponse(latestDocument));
+				throw versionConflictError(await toDocumentResponse(latestDocument, ownerId));
 			}
 
 			if ('content' in body) {
@@ -84,7 +86,7 @@ export async function updateDocument(prisma, ownerId, documentId, input) {
 				const updatedBranches = await transaction.branch.updateManyAndReturn({
 					where: { id: mainBranch.id, updatedAt: mainBranch.updatedAt },
 					data: {
-						draftContent: data.draftContent,
+						draftContentHash: data.draftContentHash,
 						updatedAt: new Date(Math.max(Date.now(), mainBranch.updatedAt.getTime() + 1)),
 					},
 				});
@@ -95,7 +97,7 @@ export async function updateDocument(prisma, ownerId, documentId, input) {
 						id: document.id,
 						projectId: document.projectId,
 						name: updatedDocuments[0].name,
-						content: latestBranch.draftContent,
+						content: await readContent(ownerId, latestBranch.draftContentHash.trim()),
 						branchName: 'main',
 						updatedAt: latestBranch.updatedAt,
 						documentUpdatedAt: document.updatedAt,
@@ -145,7 +147,7 @@ function validateContent(content) {
 	return content;
 }
 
-export function toDocumentResponse(document) {
-	const { draftContent, ...result } = document;
-	return { ...result, content: draftContent };
+export async function toDocumentResponse(document, ownerId) {
+	const { draftContentHash, ...result } = document;
+	return { ...result, content: await readContent(ownerId, draftContentHash?.trim()) };
 }

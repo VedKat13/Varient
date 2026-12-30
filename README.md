@@ -88,7 +88,15 @@ Open <http://localhost:5173>. Back up your database before applying migrations t
 | `DATABASE_URL` | Pooled database connection for the app |
 | `DIRECT_URL` | Direct connection for migrations |
 | `SUPABASE_URL`, `SUPABASE_ANON_KEY` | Sign-in checks on the server |
+| `SUPABASE_SERVICE_ROLE_KEY` | Server-only access to the private document-content bucket |
+| `SUPABASE_STORAGE_BUCKET` | Private Storage bucket name (defaults to `varient-content`) |
 | `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY` | Sign-in in the browser |
+
+## Move document content to Supabase Storage
+
+Create a private Storage bucket named `varient-content` in Supabase. Set `SUPABASE_SERVICE_ROLE_KEY` in the project root `.env.local`; never use a `VITE_` prefix for this key.
+
+For a database that already has content, stop the app, back up the database, then run `npm run storage:migrate`. The script uploads and SHA-256 verifies all document drafts, branch drafts, and commit snapshots before replacing each legacy text value with its hash. It is safe to rerun after an interrupted backfill. Once it completes, apply the schema rename with `npm run prisma:migrate:deploy`, then restart the app. Do not deploy the new app schema before the backfill has completed.
 
 In Supabase, require email confirmation and add `/auth/callback` and `/reset-password` on your site's address to the redirect URLs. Email to people outside your Supabase team needs custom SMTP.
 

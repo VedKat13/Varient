@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { diffLines, diffWordsWithSpace } from 'diff';
 import {
 	branchHeadConflictError,
@@ -15,6 +14,7 @@ import {
 	requireObjectBody,
 	validateAllowedFields,
 } from '../lib/requestValidation.js';
+import { readContent } from './contentStore.js';
 
 const commitFields = ['message', 'expectedUpdatedAt', 'branchName'];
 
@@ -47,9 +47,9 @@ export async function createCommit(prisma, ownerId, authorName, documentId, inpu
 		if (!branch) throw branchNotFoundError(branchName.trim());
 
 		if (branch.updatedAt.getTime() !== expectedUpdatedAt.getTime()) {
-			throw versionConflictError(branchDraftResponse(document, branch));
+			throw versionConflictError(await branchDraftResponse(document, branch, ownerId));
 		}
-		const hash = createHash('sha256').update(branch.draftContent, 'utf8').digest('hex');
+		const hash = branch.draftContentHash.trim();
 		if (branch.headCommitId) {
 			const headCommit = await transaction.commit.findFirst({
 				where: { id: branch.headCommitId, branch: { is: { documentId } } },
@@ -71,14 +71,14 @@ export async function createCommit(prisma, ownerId, authorName, documentId, inpu
 				where: { id: branch.id },
 			});
 			if (!latestBranch) throw branchNotFoundError(branchName.trim());
-			throw versionConflictError(branchDraftResponse(document, latestBranch));
+			throw versionConflictError(await branchDraftResponse(document, latestBranch, ownerId));
 		}
 
 		const committedBranch = draftUpdates[0];
 		const commit = await transaction.commit.create({
 			data: {
 				branchId: branch.id,
-				content: committedBranch.draftContent,
+				contentHash: committedBranch.draftContentHash.trim(),
 				hash,
 				message,
 				authorId: ownerId,
@@ -102,7 +102,7 @@ export async function createCommit(prisma, ownerId, authorName, documentId, inpu
 
 		return {
 			commit,
-			document: branchDraftResponse(document, committedBranch),
+			document: await branchDraftResponse(document, committedBranch, ownerId),
 			branch: { ...committedBranch, headCommitId: commit.id },
 		};
 	});
@@ -158,8 +158,8 @@ export async function getCommit(prisma, ownerId, documentId, commitId) {
 	});
 	if (!commit) throw commitNotFoundError();
 
-	const { branch, ...snapshot } = commit;
-	return { ...snapshot, branchName: branch.name };
+	const { branch, contentHash, ...snapshot } = commit;
+	return { ...snapshot, content: await readContent(ownerId, contentHash.trim()), branchName: branch.name };
 }
 
 export async function compareCommits(prisma, ownerId, documentId, fromCommitId, toCommitId) {
@@ -174,10 +174,14 @@ export async function compareCommits(prisma, ownerId, documentId, fromCommitId, 
 	]);
 	if (!fromCommit || !toCommit) throw commitNotFoundError();
 
+	const [fromContent, toContent] = await Promise.all([
+		readContent(ownerId, fromCommit.contentHash.trim()),
+		readContent(ownerId, toCommit.contentHash.trim()),
+	]);
 	return {
 		from: commitMetadata(fromCommit),
 		to: commitMetadata(toCommit),
-		...createLineDiff(fromCommit.content, toCommit.content),
+		...createLineDiff(fromContent, toContent),
 	};
 }
 
@@ -194,7 +198,8 @@ export async function compareBranchDraft(prisma, ownerId, documentId, branchName
 		: null;
 	if (branch.headCommitId && !headCommit) throw commitNotFoundError();
 
-	const fromContent = headCommit ? headCommit.content : '';
+	const fromContent = headCommit ? await readContent(ownerId, headCommit.contentHash.trim()) : '';
+	const toContent = await readContent(ownerId, branch.draftContentHash.trim());
 	return {
 		from: headCommit
 			? commitMetadata(headCommit)
@@ -215,7 +220,7 @@ export async function compareBranchDraft(prisma, ownerId, documentId, branchName
 			branchName: branch.name,
 			isDraft: true,
 		},
-		...createLineDiff(fromContent, branch.draftContent),
+		...createLineDiff(fromContent, toContent),
 	};
 }
 
@@ -356,38 +361,38 @@ export async function restoreCommit(prisma, ownerId, authorName, documentId, com
 		if (!sourceCommit) throw commitNotFoundError();
 
 		if (branch.updatedAt.getTime() !== expectedUpdatedAt.getTime()) {
-			throw versionConflictError(branchDraftResponse(document, branch));
+			throw versionConflictError(await branchDraftResponse(document, branch, ownerId));
 		}
 		const headCommit = branch.headCommitId
 			? await transaction.commit.findFirst({
 				where: { id: branch.headCommitId, branch: { is: { documentId } } },
-				select: { id: true, content: true, hash: true },
+				select: { id: true, contentHash: true, hash: true },
 			})
 			: null;
-		const headContent = headCommit ? headCommit.content : '';
-		if (branch.draftContent !== headContent) {
+		const headContentHash = headCommit ? headCommit.contentHash.trim() : 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
+		if (branch.draftContentHash.trim() !== headContentHash) {
 			throw restoreDirtyDraftError(branch.name, branch.headCommitId);
 		}
 
 		const draftUpdates = await transaction.branch.updateManyAndReturn({
 			where: { id: branch.id, updatedAt: expectedUpdatedAt },
 			data: {
-				draftContent: sourceCommit.content,
+				draftContentHash: sourceCommit.contentHash.trim(),
 				updatedAt: new Date(Math.max(Date.now(), expectedUpdatedAt.getTime() + 1)),
 			},
 		});
 		if (draftUpdates.length !== 1) {
 			const latestBranch = await transaction.branch.findFirst({ where: { id: branch.id } });
 			if (!latestBranch) throw branchNotFoundError(branchName);
-			throw versionConflictError(branchDraftResponse(document, latestBranch));
+			throw versionConflictError(await branchDraftResponse(document, latestBranch, ownerId));
 		}
 
 		const restoredBranch = draftUpdates[0];
 		const commit = await transaction.commit.create({
 			data: {
 				branchId: branch.id,
-				content: restoredBranch.draftContent,
-				hash: createHash('sha256').update(restoredBranch.draftContent, 'utf8').digest('hex'),
+				contentHash: restoredBranch.draftContentHash.trim(),
+				hash: restoredBranch.draftContentHash.trim(),
 				message: message ?? `Restore ${sourceCommit.hash.slice(0, 12)}`,
 				authorId: ownerId,
 				authorName,
@@ -413,7 +418,7 @@ export async function restoreCommit(prisma, ownerId, authorName, documentId, com
 			const updatedDocuments = await transaction.document.updateManyAndReturn({
 				where: { id: document.id, updatedAt: document.updatedAt },
 				data: {
-					draftContent: restoredBranch.draftContent,
+					draftContentHash: restoredBranch.draftContentHash,
 					updatedAt: new Date(Math.max(Date.now(), document.updatedAt.getTime() + 1)),
 				},
 			});
@@ -423,7 +428,7 @@ export async function restoreCommit(prisma, ownerId, authorName, documentId, com
 					id: currentDocument.id,
 					projectId: currentDocument.projectId,
 					name: currentDocument.name,
-					content: currentDocument.draftContent,
+					content: await readContent(ownerId, currentDocument.draftContentHash.trim()),
 					updatedAt: currentDocument.updatedAt,
 				});
 			}
@@ -432,7 +437,7 @@ export async function restoreCommit(prisma, ownerId, authorName, documentId, com
 
 		return {
 			commit,
-			document: branchDraftResponse(latestDocument, restoredBranch),
+			document: await branchDraftResponse(latestDocument, restoredBranch, ownerId),
 			branch: { ...restoredBranch, headCommitId: commit.id },
 			restoredFrom: sourceCommit.id,
 		};
@@ -485,12 +490,12 @@ function validateCommitMessage(value) {
 	return value.trim();
 }
 
-function branchDraftResponse(document, branch) {
+async function branchDraftResponse(document, branch, ownerId) {
 	return {
 		id: document.id,
 		projectId: document.projectId,
 		name: document.name,
-		content: branch.draftContent,
+		content: await readContent(ownerId, branch.draftContentHash.trim()),
 		branchName: branch.name,
 		updatedAt: branch.updatedAt,
 		documentUpdatedAt: document.updatedAt,
