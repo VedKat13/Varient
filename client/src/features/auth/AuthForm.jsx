@@ -40,7 +40,7 @@ export default function AuthForm({ mode }) {
 				if (data.session?.user.email_confirmed_at) {
 					navigate('/projects', { replace: true });
 				} else {
-					setNotice(`Check ${email} for the confirmation email to finish creating your account.`);
+					setNotice(`Check ${email} for the confirmation email to finish creating your account.Check your spam folder if you don't see it.`);
 				}
 			} else {
 				const { data, error: signInError } = await supabase.auth.signInWithPassword({ email, password });

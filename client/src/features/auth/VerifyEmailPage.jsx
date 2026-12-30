@@ -20,7 +20,7 @@ export default function VerifyEmailPage() {
 				options: { emailRedirectTo: `${window.location.origin}/auth/callback` },
 			});
 			if (resendError) throw resendError;
-			setNotice('If this address has a pending account, a new confirmation email is on its way.');
+			setNotice('If this address has a pending account, a new confirmation email is on its way.Check you inbox and spam folder.');
 		} catch (resendError) {
 			setError(resendError.message || 'Unable to resend the confirmation email.');
 		} finally {
@@ -37,7 +37,7 @@ export default function VerifyEmailPage() {
 					<>
 						<p>{email}</p>
 						<button type="button" onClick={() => void resendVerification()} disabled={sending}>
-							{sending ? 'Sending…' : 'Resend confirmation email'}
+							{sending ? 'Sending…' : 'Resend confirmation email.Check your inbox and spam folder.'}
 						</button>
 					</>
 				) : <p className="muted">Sign up again to request a confirmation email.</p>}
