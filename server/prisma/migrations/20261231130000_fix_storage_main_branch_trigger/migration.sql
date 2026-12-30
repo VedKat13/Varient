@@ -15,7 +15,7 @@ BEGIN
         "id", "document_id", "name", "draft_content_hash", "head_commit_id", "created_at"
     )
     VALUES (
-        new_branch_id, NEW."id", 'main', NEW."draft_content_hash", new_commit_id, NEW."created_at"
+        new_branch_id, NEW."id", 'main', NEW."draft_content_hash", NULL, NEW."created_at"
     );
 
     INSERT INTO "commits" (
@@ -32,6 +32,10 @@ BEGIN
         document_author_name,
         NEW."updated_at"
     );
+
+    UPDATE "branches"
+    SET "head_commit_id" = new_commit_id
+    WHERE "id" = new_branch_id;
 
     RETURN NEW;
 END;
