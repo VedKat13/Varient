@@ -61,7 +61,7 @@ export default function ProfilePage() {
 					<>
 						<div className="page-intro">
 							<div>
-								<h1>{displayName}</h1>
+								<h1>Hello {displayName}!</h1>
 								<p>
 									{user.email}
 									{user.created_at && ` · Joined ${new Date(user.created_at).toLocaleDateString()}`}

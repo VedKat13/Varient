@@ -226,16 +226,26 @@ export default function ProjectPage() {
 			topBarActions={
 				project && (
 					<>
-						<button className="button-secondary" type="button" onClick={() => importInput.current?.click()} disabled={importing}>
-							{importing ? 'Importing…' : 'Import .md/.txt'}
-						</button>
-						<input ref={importInput} type="file" accept=".md,.txt,text/markdown,text/plain" hidden onChange={(event) => void importDocument(event)} />
-						<button className="button-secondary" type="button" onClick={exportProjectZip} disabled={documents.length === 0}>
-							Export ZIP
-						</button>
-						<button className="button-secondary" type="button" onClick={startProjectEdit}>
-							Edit project
-						</button>
+						<details className="project-settings-menu">
+							<summary aria-label="Project settings" title="Project settings">
+								<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+									<path d="M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7Z" />
+									<path d="m19.4 13.5 1.1.9-1.4 2.4-1.4-.5a7.9 7.9 0 0 1-1.5.9l-.3 1.5h-2.8l-.4-1.5a7.9 7.9 0 0 1-1.6-.9l-1.4.5-1.4-2.4 1.1-.9a7.4 7.4 0 0 1 0-1.8l-1.1-.9 1.4-2.4 1.4.5a7.9 7.9 0 0 1 1.6-.9l.4-1.5h2.8l.3 1.5a7.9 7.9 0 0 1 1.5.9l1.4-.5 1.4 2.4-1.1.9a7.4 7.4 0 0 1 0 1.8Z" />
+								</svg>
+							</summary>
+							<div className="project-settings-options">
+								<button className="button-secondary" type="button" onClick={(event) => { event.currentTarget.closest('details').open = false; importInput.current?.click(); }} disabled={importing}>
+									{importing ? 'Importing…' : 'Import .md/.txt'}
+								</button>
+								<input ref={importInput} type="file" accept=".md,.txt,text/markdown,text/plain" hidden onChange={(event) => void importDocument(event)} />
+								<button className="button-secondary" type="button" onClick={(event) => { event.currentTarget.closest('details').open = false; exportProjectZip(); }} disabled={documents.length === 0}>
+									Export ZIP
+								</button>
+								<button className="button-secondary" type="button" onClick={(event) => { event.currentTarget.closest('details').open = false; startProjectEdit(); }}>
+									Edit project
+								</button>
+							</div>
+						</details>
 						<button type="button" onClick={() => { setCreateDocError(''); setCreateDocOpen(true); }}>
 							New document
 						</button>

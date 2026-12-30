@@ -109,7 +109,21 @@ export default function ProjectsPage() {
 
 	return (
 		<AppShell
-			breadcrumbs={[{ label: 'Projects' }]}
+			breadcrumbs={[{ label: 'Dashboard' }]}
+			sidebarActions={(
+				<button
+					className={`sidebar-rail-button${showTrash ? ' is-active' : ''}`}
+					type="button"
+					onClick={() => void toggleTrash()}
+					aria-label={showTrash ? 'Return to projects' : 'Open trash'}
+					aria-pressed={showTrash}
+				>
+					<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+						<path d="M4 7h16M9 7V4h6v3m3 0-.8 13H6.8L6 7m4 4v5m4-5v5" strokeLinecap="round" strokeLinejoin="round" />
+					</svg>
+					<span>{showTrash ? 'Projects' : 'Trash'}</span>
+				</button>
+			)}
 			topBarActions={
 				<button type="button" onClick={openCreateDialog}>
 					New project
@@ -117,87 +131,69 @@ export default function ProjectsPage() {
 			}
 		>
 			<main className="page-body">
-				<div className="page-intro">
-					<div>
-						<h1>{showTrash ? 'Trash' : 'Projects'}</h1>
-						<p>Organize Markdown documents and experiment across named branches.</p>
-					</div>
-					<div className="actions-row">
-						<button className="button-secondary" type="button" onClick={() => void toggleTrash()}>{showTrash ? 'Back to projects' : `Trash · ${trashedProjects.length}`}</button>
-						{!showTrash && <span className="hash-chip">{projects.length} project{projects.length === 1 ? '' : 's'}</span>}
-					</div>
-				</div>
-
 				{!showTrash && (
-					<CatchPanel />
-				)}
-
-				{!showTrash && (
-					<div className="dashboard-story-band">
-						<DocumentBranchStory compact />
-					</div>
+					<>
+						<h1 className="dashboard-title">Variant</h1>
+						<CatchPanel />
+					</>
 				)}
 
 				{error && <p className="error" role="alert">{error}</p>}
 
-				<section className="section">
-					{loading ? (
-						<p className="muted">Loading projects…</p>
-					) : shownProjects.length === 0 ? (
-						<div className="empty-state">
-							<p>{showTrash ? 'Trash is empty.' : 'No projects yet. Create one to get started.'}</p>
-							{!showTrash && <button type="button" onClick={openCreateDialog}>Create project</button>}
+				<section className={`projects-card${showTrash ? ' projects-card--trash' : ''}`}>
+					<header className="projects-card-header">
+						{!showTrash && <div className="projects-story-background"><DocumentBranchStory compact /></div>}
+						<div className="projects-card-heading">
+							<h2>{showTrash ? 'Trash' : 'Projects'}</h2>
+							{!showTrash && <p>Organize Markdown documents and experiment across named branches.</p>}
 						</div>
-					) : (
-						<ul className="card-list">
-							{shownProjects.map((project) => (
-								<li className="list-card" key={project.id}>
-									<div className="list-card-row">
-										{showTrash ? (
-											<div className="list-card-link">
-												<strong>{project.name}</strong>
-												{project.description && <span className="muted">{project.description}</span>}
-											</div>
-										) : (
-											<Link className="list-card-link" to={`/projects/${project.id}`}>
-												<strong>{project.name}</strong>
-												{project.description && <span className="muted">{project.description}</span>}
-											</Link>
-										)}
-										{!showTrash && project.updatedAt && (
-											<span className="muted">Edited {formatRelativeTime(project.updatedAt)}</span>
-										)}
-										{showTrash && (
-											<>
-												<span className="muted">
-													Scheduled for permanent deletion {new Date(project.deleteAt).toLocaleDateString()}
-												</span>
-												<button
-													type="button"
-													className="button-secondary"
-													onClick={() => void restoreProject(project)}
-													disabled={restoringProjectId === project.id || deletingForever}
-												>
-													{restoringProjectId === project.id ? 'Restoring…' : 'Restore'}
-												</button>
-												<button
-													type="button"
-													className="button-danger"
-													onClick={() => {
+						{!showTrash && <span className="hash-chip projects-count">{projects.length} project{projects.length === 1 ? '' : 's'}</span>}
+					</header>
+					<section className="section projects-card-content">
+						{loading ? (
+							<p className="muted">Loading projects…</p>
+						) : shownProjects.length === 0 ? (
+							<div className="empty-state">
+								<p>{showTrash ? 'Trash is empty.' : 'No projects yet. Create one to get started.'}</p>
+								{!showTrash && <button type="button" onClick={openCreateDialog}>Create project</button>}
+							</div>
+						) : (
+							<ul className="card-list">
+								{shownProjects.map((project) => (
+									<li className="list-card" key={project.id}>
+										<div className="list-card-row">
+											{showTrash ? (
+												<div className="list-card-link">
+													<strong>{project.name}</strong>
+													{project.description && <span className="muted">{project.description}</span>}
+												</div>
+											) : (
+												<Link className="list-card-link" to={`/projects/${project.id}`}>
+													<strong>{project.name}</strong>
+													{project.description && <span className="muted">{project.description}</span>}
+												</Link>
+											)}
+											{!showTrash && project.updatedAt && <span className="muted">Edited {formatRelativeTime(project.updatedAt)}</span>}
+											{showTrash && (
+												<>
+													<span className="muted">Scheduled for permanent deletion {new Date(project.deleteAt).toLocaleDateString()}</span>
+													<button type="button" className="button-secondary" onClick={() => void restoreProject(project)} disabled={restoringProjectId === project.id || deletingForever}>
+														{restoringProjectId === project.id ? 'Restoring…' : 'Restore'}
+													</button>
+													<button type="button" className="button-danger" onClick={() => {
 														setDeleteForeverError('');
 														setProjectToDeleteForever(project);
-													}}
-													disabled={deletingForever || restoringProjectId === project.id}
-												>
-													Delete forever
-												</button>
-											</>
-										)}
-												</div>
-											</li>
-							))}
-						</ul>
-					)}
+													}} disabled={deletingForever || restoringProjectId === project.id}>
+														Delete forever
+													</button>
+												</>
+											)}
+										</div>
+									</li>
+								))}
+							</ul>
+						)}
+					</section>
 				</section>
 			</main>
 

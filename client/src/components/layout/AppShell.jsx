@@ -4,7 +4,7 @@ import { useSupabaseSession } from '../../hooks/useSupabaseSession.js';
 import { supabase } from '../../lib/supabase.js';
 import { apiRequest } from '../../services/api.js';
 import TopBar from './TopBar.jsx';
-import PwaInstallControl from './PwaInstallControl.jsx';
+import PwaInstallInstructions from './PwaInstallControl.jsx';
 
 export default function AppShell({
 	projectId,
@@ -14,6 +14,9 @@ export default function AppShell({
 	breadcrumbs = [],
 	branchMenu = null,
 	topBarActions = null,
+	topBarStatus = null,
+	topBarStatusLabel = '',
+	sidebarActions = null,
 	solidBackground = false,
 	children,
 }) {
@@ -21,6 +24,7 @@ export default function AppShell({
 	const navigate = useNavigate();
 	const [projects, setProjects] = useState([]);
 	const [sidebarOpen, setSidebarOpen] = useState(false);
+	const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
 	const [signingOut, setSigningOut] = useState(false);
 	const [signOutError, setSignOutError] = useState('');
 	const [online, setOnline] = useState(() => navigator.onLine);
@@ -69,14 +73,26 @@ export default function AppShell({
 		: '';
 
 	return (
-		<div className={`app-shell${sidebarOpen ? ' sidebar-open' : ''}`}>
+		<div className={`app-shell${sidebarOpen ? ' sidebar-open' : ''}${sidebarCollapsed ? ' sidebar-collapsed' : ''}`}>
 			<div className="sidebar-backdrop" onClick={() => setSidebarOpen(false)} aria-hidden="true" />
 			<aside className="app-sidebar" aria-label="Workspace navigation">
 				<div className="sidebar-brand">
 					<Link className="brand-wordmark" to="/projects" onClick={() => setSidebarOpen(false)}>
 						<span className="brand-mark" aria-hidden="true" />
-						<span>Varient</span>
+						<span className="sidebar-brand-name">Varient</span>
 					</Link>
+					<button
+						className="btn-flat sidebar-toggle"
+						type="button"
+						onClick={() => setSidebarCollapsed((collapsed) => !collapsed)}
+						aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+						title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+					>
+						<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+							<rect x="3.5" y="4" width="17" height="16" rx="2" />
+							<path d="M9 4v16m4-11 2.5 3L13 15" strokeLinecap="round" strokeLinejoin="round" />
+						</svg>
+					</button>
 					<button
 						className="btn-flat sidebar-close"
 						type="button"
@@ -86,6 +102,7 @@ export default function AppShell({
 						Close
 					</button>
 				</div>
+				{sidebarActions && <div className="sidebar-rail-actions">{sidebarActions}</div>}
 
 				{docBase && (
 					<nav className="sidebar-section" aria-label="Document sections">
@@ -153,7 +170,8 @@ export default function AppShell({
 				</nav>
 
 				<div className="sidebar-footer">
-					<div className="sidebar-email">{session?.user?.email}</div>
+					<PwaInstallInstructions />
+					<div className="sidebar-email">{session?.user?.name}</div>
 					{signOutError && <p className="error" role="alert">{signOutError}</p>}
 					<button
 						className="btn-flat"
@@ -170,7 +188,9 @@ export default function AppShell({
 				<TopBar
 					breadcrumbs={breadcrumbs}
 					branchMenu={branchMenu}
-					actions={<>{topBarActions}<PwaInstallControl /></>}
+					actions={topBarActions}
+					status={topBarStatus}
+					statusLabel={topBarStatusLabel}
 					onOpenSidebar={() => setSidebarOpen(true)}
 				/>
 				{!online && (

@@ -1,14 +1,65 @@
-import { Fragment } from 'react';
+import { Children, Fragment, cloneElement, isValidElement } from 'react';
 import { Link } from 'react-router-dom';
+
+function actionLabel(children) {
+	return Children.toArray(children).map((child) => {
+		if (typeof child === 'string' || typeof child === 'number') return String(child);
+		if (isValidElement(child)) return actionLabel(child.props.children);
+		return '';
+	}).join(' ').replace(/\s+/g, ' ').trim();
+}
+
+function actionIcon(label) {
+	const normalized = label.toLowerCase();
+	let path;
+	if (normalized.includes('download')) {
+		path = <><path d="M12 3v12m0 0 5-5m-5 5-5-5" /><path d="M5 17v4h14v-4" /></>;
+	} else if (normalized.includes('commit') || normalized.includes('save')) {
+		path = <><path d="M5 3h11l3 3v15H5z" /><path d="M8 3v6h8V4M8 21v-8h8v8" /></>;
+	} else if (normalized.includes('change') || normalized.includes('diff')) {
+		path = <><path d="M4 7h15l-3-3m4 13H5l3 3" /><path d="M16 4l3 3-3 3M8 14l-3 3 3 3" /></>;
+	} else if (normalized.includes('merge')) {
+		path = <><circle cx="6" cy="5" r="2" /><circle cx="18" cy="19" r="2" /><circle cx="18" cy="5" r="2" /><path d="M6 7v2a5 5 0 0 0 5 5h1a6 6 0 0 1 6 5M18 7v2a5 5 0 0 1-5 5" /></>;
+	} else if (normalized.includes('back')) {
+		path = <path d="M19 12H5m0 0 6-6m-6 6 6 6" />;
+	} else if (normalized.startsWith('new ') || normalized.includes('create')) {
+		path = <path d="M12 5v14M5 12h14" />;
+	} else {
+		path = <><circle cx="12" cy="12" r="8" /><path d="M12 8v8m-4-4h8" /></>;
+	}
+	return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{path}</svg>;
+}
+
+function compactAction(action, index) {
+	if (!isValidElement(action)) return action;
+	if (action.type === Fragment) {
+		return Children.toArray(action.props.children).map((child, childIndex) => compactAction(child, `${index}-${childIndex}`));
+	}
+	const isButton = action.type === 'button';
+	const isLink = action.props.to !== undefined;
+	if (!isButton && !isLink) return action;
+	const label = action.props['aria-label'] || actionLabel(action.props.children);
+	if (!label) return action;
+	return cloneElement(action, {
+		key: action.key ?? index,
+		className: `${action.props.className ?? ''} topbar-compact-action`.trim(),
+		'aria-label': label,
+		title: action.props.title || label,
+		children: <>{actionIcon(label)}<span className="topbar-action-label">{actionLabel(action.props.children)}</span></>,
+	});
+}
 
 export default function TopBar({
 	breadcrumbs = [],
 	branchMenu = null,
 	actions = null,
+	status = null,
+	statusLabel = '',
 	onOpenSidebar,
 }) {
 	return (
-		<header className="topbar">
+		<header className={`topbar${status ? ` topbar--status-${status}` : ''}`}>
+			{statusLabel && <span className="topbar-status-announcement" role="status">{statusLabel}</span>}
 			<div className="topbar-left">
 				<button
 					className="btn-flat mobile-menu-btn"
@@ -16,7 +67,10 @@ export default function TopBar({
 					onClick={onOpenSidebar}
 					aria-label="Open navigation menu"
 				>
-					Menu
+					<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+						<path d="M4 6h16M4 12h16M4 18h16" strokeLinecap="round" />
+					</svg>
+					<span className="topbar-menu-label">Menu</span>
 				</button>
 				<nav className="breadcrumbs" aria-label="Breadcrumb">
 					{breadcrumbs.map((crumb, index) => {
@@ -36,20 +90,15 @@ export default function TopBar({
 				{branchMenu}
 			</div>
 			<div className="topbar-right">
-				{actions}
-				<Link
-					className="crumb-link topbar-profile-trigger"
-					to="/profile"
-					aria-label="Profile"
-					title="Profile"
-				>
-					<svg viewBox="0 0 24 24" aria-hidden="true">
-						<circle cx="12" cy="7" r="4.5" />
-						<path d="M4.5 21 7 13.5h10L19.5 21Z" />
+				{Children.toArray(actions).flatMap((action, index) => compactAction(action, index))}
+				<Link className="crumb-link topbar-profile-link" to="/profile">
+					<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+						<circle cx="12" cy="8" r="3.5" />
+						<path d="M5 19.5a7 7 0 0 1 14 0" strokeLinecap="round" />
 					</svg>
-					<span className="sr-only">Profile</span>
 				</Link>
 			</div>
+
 
 		</header>
 	);

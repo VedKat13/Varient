@@ -4,12 +4,11 @@ import AppShell from '../../components/layout/AppShell.jsx';
 import BranchMenu from '../../components/ui/BranchMenu.jsx';
 import CopyHashButton from '../../components/ui/CopyHashButton.jsx';
 import Dialog from '../../components/ui/Dialog.jsx';
-import MarkdownPreview from '../../components/MarkdownPreview.jsx';
 import RestoreDialog from '../../components/versions/RestoreDialog.jsx';
 import CommitDiffViewer from '../versions/CommitDiffViewer.jsx';
 import { useSupabaseSession } from '../../hooks/useSupabaseSession.js';
 import { getBranchHistory, getBranchStatus } from '../../lib/branchHistory.js';
-import { downloadMarkdown } from '../../lib/download.js';
+import { downloadMarkdown, downloadPdf } from '../../lib/download.js';
 import {
 	clearLocalDraft,
 	draftKey,
@@ -35,7 +34,6 @@ export default function DocumentPage() {
 	const [branchName, setBranchName] = useState(() => searchParams.get('branch') || 'main');
 	const [name, setName] = useState('');
 	const [content, setContent] = useState('');
-	const [showPreview, setShowPreview] = useState(false);
 	const [autosaveEnabled, setAutosaveEnabled] = useState(false);
 	const [settingsOpen, setSettingsOpen] = useState(false);
 	const [savedSnapshot, setSavedSnapshot] = useState(null);
@@ -67,6 +65,36 @@ export default function DocumentPage() {
 	const [draftComparison, setDraftComparison] = useState(null);
 	const [draftComparisonLoading, setDraftComparisonLoading] = useState(false);
 	const [draftComparisonError, setDraftComparisonError] = useState('');
+	const editorSettingsRef = useRef(null);
+
+	useEffect(() => {
+		if (!settingsOpen) return undefined;
+		const panel = editorSettingsRef.current?.querySelector('.editor-settings-panel');
+		const trigger = editorSettingsRef.current?.querySelector('.editor-settings-trigger');
+		if (!panel || !trigger || !window.matchMedia('(max-width: 820px)').matches) return undefined;
+
+		const placePanel = () => {
+			const triggerRect = trigger.getBoundingClientRect();
+			const panelRect = panel.getBoundingClientRect();
+			const margin = 12;
+			const left = Math.max(margin, Math.min(triggerRect.right - panelRect.width, window.innerWidth - panelRect.width - margin));
+			let top = triggerRect.bottom + 8;
+			if (top + panelRect.height > window.innerHeight - margin) {
+				top = Math.max(margin, triggerRect.top - panelRect.height - 8);
+			}
+			panel.style.position = 'fixed';
+			panel.style.left = `${left}px`;
+			panel.style.right = 'auto';
+			panel.style.top = `${top}px`;
+		};
+		placePanel();
+		window.addEventListener('resize', placePanel);
+		window.addEventListener('scroll', placePanel, true);
+		return () => {
+			window.removeEventListener('resize', placePanel);
+			window.removeEventListener('scroll', placePanel, true);
+		};
+	}, [settingsOpen]);
 
 	const mainBranch = branches.find((entry) => entry.name === 'main');
 	const branchStatuses = Object.fromEntries(
@@ -706,6 +734,8 @@ export default function DocumentPage() {
 			documentId={documentId}
 			branchName={branchName}
 			historyCount={commits.length}
+			topBarStatus={statusModifier}
+			topBarStatusLabel={statusLabel}
 			breadcrumbs={[
 				{ label: projectName || 'Project', to: `/projects/${projectId}` },
 				{ label: name || document?.name || 'Document' },
@@ -728,9 +758,6 @@ export default function DocumentPage() {
 			topBarActions={
 				document && (
 					<>
-						<span className={`status-pill status-pill--${statusModifier}`} role="status">
-							● {statusLabel}
-						</span>
 						<button
 							className="button-secondary"
 							type="button"
@@ -740,13 +767,24 @@ export default function DocumentPage() {
 						>
 							Changes
 						</button>
-						<button
-							className="button-secondary"
-							type="button"
-							onClick={() => downloadMarkdown(name || 'document', content)}
-						>
-							Download
-						</button>
+						<details className="topbar-download-menu">
+							<summary aria-label="Download document" title="Download document">
+								<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+									<path d="M12 3v12m0 0 5-5m-5 5-5-5" /><path d="M5 17v4h14v-4" />
+								</svg>
+								<span className="topbar-download-label">Download</span>
+							</summary>
+							<div className="topbar-download-options">
+								<button type="button" onClick={(event) => {
+									event.currentTarget.closest('details').open = false;
+									downloadMarkdown(name || 'document', content);
+								}}>Download Markdown</button>
+								<button type="button" onClick={(event) => {
+									event.currentTarget.closest('details').open = false;
+									downloadPdf(name || 'document', content);
+								}}>Save as PDF</button>
+							</div>
+						</details>
 						<button
 							type="button"
 							disabled={committing || dirty || saveState !== 'saved' || Boolean(conflict)}
@@ -780,10 +818,6 @@ export default function DocumentPage() {
 								{headCommit && <span className="hash-chip">HEAD {shortHash(headCommit.hash)}</span>}
 							</div>
 							<div className="actions-row">
-								<div className="editor-view-toggle" role="group" aria-label="Document view">
-									<button type="button" className={!showPreview ? 'is-active' : 'button-secondary'} aria-pressed={!showPreview} onClick={() => setShowPreview(false)}>Edit</button>
-									<button type="button" className={showPreview ? 'is-active' : 'button-secondary'} aria-pressed={showPreview} onClick={() => setShowPreview(true)}>Preview</button>
-								</div>
 								{(dirty || saveState === 'failed') && (
 									<button
 										className="btn-flat btn-flat--accent"
@@ -795,7 +829,7 @@ export default function DocumentPage() {
 										{saveState === 'failed' ? 'Retry save' : 'Save now'}
 									</button>
 								)}
-								<div className="editor-settings">
+								<div className="editor-settings" ref={editorSettingsRef}>
 									<button
 										className="editor-settings-trigger button-secondary"
 										type="button"
@@ -861,16 +895,14 @@ export default function DocumentPage() {
 						)}
 
 						<div className="editor-surface-wrap">
-							{showPreview ? <MarkdownPreview content={content} /> : (
-								<Suspense fallback={<p className="muted" style={{ padding: 24 }}>Loading Markdown editor…</p>}>
-									<MarkdownEditor
-										value={content}
-										onChange={(value) => changeDraft({ content: value })}
-										editable={!editorLocked}
-										height="100%"
-									/>
-								</Suspense>
-							)}
+							<Suspense fallback={<p className="muted" style={{ padding: 24 }}>Loading Markdown editor…</p>}>
+								<MarkdownEditor
+									value={content}
+									onChange={(value) => changeDraft({ content: value })}
+									editable={!editorLocked}
+									height="100%"
+								/>
+							</Suspense>
 						</div>
 					</main>
 
