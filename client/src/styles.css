@@ -2432,3 +2432,33 @@ button:disabled,
 		grid-template-columns: 1fr;
 	}
 }
+
+/* ── Notion-style editor page (delete this block to undo) ── */
+.editor-workspace {
+	--bg-editor: #191919;
+	--bg-surface: #202020;
+	--bg-sidebar: #202020;
+	--bg-void: #252525;
+	--bg-elevated: #2c2c2c;
+	--border: #2f2f2f;
+	--border-strong: #454545;
+	--text-primary: #d4d4d4;
+	--text-muted: #8a8a8a;
+	--radius: 6px;
+}
+.editor-workspace .editor-meta-strip {
+	background: var(--bg-editor);
+	border-bottom-color: transparent;
+}
+.editor-workspace :is(button, input, .editor-settings-panel) { border-radius: 6px; }
+.editor-workspace .editor-name-input { font-size: 1rem; font-weight: 600; text-overflow: ellipsis; }
+.editor-workspace .editor-settings-panel { box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45); }
+.editor-workspace .markdown-outline { border-right: 0; }
+.editor-workspace :is(.history-panel-title, .editor-settings-heading) {
+	font-weight: 600;
+	letter-spacing: normal;
+	text-transform: none;
+}
+.editor-workspace .side-commit-item { border-bottom: 0; }
+.editor-workspace .side-commit-msg { font-weight: 500; }
+.editor-workspace .markdown-preview-layout article.markdown-preview pre { border: 0; }

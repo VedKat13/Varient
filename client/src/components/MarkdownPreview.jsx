@@ -1,4 +1,5 @@
 import { parseMarkdownPreview, sanitizeMarkdownHref } from '../lib/markdownPreview.js';
+import './MarkdownPreview.css';
 
 function renderInline(text) {
 	const pattern = /(\*\*[^*]+\*\*|\*[^*]+\*|`[^`]+`|\[[^\]]+\]\([^)]+\))/g;
