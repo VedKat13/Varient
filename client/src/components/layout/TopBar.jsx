@@ -37,8 +37,20 @@ export default function TopBar({
 			</div>
 			<div className="topbar-right">
 				{actions}
-				<Link className="crumb-link" to="/profile">Profile</Link>
+				<Link
+					className="crumb-link topbar-profile-trigger"
+					to="/profile"
+					aria-label="Profile"
+					title="Profile"
+				>
+					<svg viewBox="0 0 24 24" aria-hidden="true">
+						<circle cx="12" cy="7" r="4.5" />
+						<path d="M4.5 21 7 13.5h10L19.5 21Z" />
+					</svg>
+					<span className="sr-only">Profile</span>
+				</Link>
 			</div>
+
 		</header>
 	);
 }
