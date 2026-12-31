@@ -1,22 +1,58 @@
+import { randomUUID } from 'node:crypto';
+import { getRedisClient } from '../lib/redis.js';
 import { HttpError, notFoundError, validationError } from '../lib/httpError.js';
 import { requireObjectBody, validateAllowedFields } from '../lib/requestValidation.js';
 
 export const CATCH_ITEM_LIMIT = 20;
 export const CATCH_CONTENT_LIMIT = 10000;
 const CATCH_LIFETIME_MS = 60 * 60 * 1000;
+const CATCH_KEY_PREFIX = 'varient:catch';
 
-function catchLimitError(message = `You can keep up to ${CATCH_ITEM_LIMIT} active Catch items. Delete one or wait for it to expire.`) {
-	return new HttpError(409, 'CATCH_LIMIT_REACHED', message);
+const createItemScript = `
+redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', ARGV[1])
+if redis.call('ZCARD', KEYS[1]) >= tonumber(ARGV[2]) then
+  return 0
+end
+redis.call('ZADD', KEYS[1], ARGV[3], ARGV[4])
+redis.call('SET', KEYS[2], ARGV[5], 'PX', ARGV[6])
+return 1
+`;
+
+const deleteItemScript = `
+if redis.call('EXISTS', KEYS[2]) == 0 then
+  redis.call('ZREM', KEYS[1], ARGV[1])
+  return 0
+end
+redis.call('DEL', KEYS[2])
+redis.call('ZREM', KEYS[1], ARGV[1])
+return 1
+`;
+
+function userIndexKey(userId) {
+	return `${CATCH_KEY_PREFIX}:user:${userId}`;
 }
 
-export function listCatchItems(prisma, userId, now = new Date()) {
-	return prisma.catchItem.findMany({
-		where: { userId, expiresAt: { gt: now } },
-		orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-	});
+function itemKey(userId, itemId) {
+	return `${CATCH_KEY_PREFIX}:item:${userId}:${itemId}`;
 }
 
-export async function createCatchItem(prisma, userId, input, now = new Date()) {
+async function readItems(redis, userId, now) {
+	const ids = await redis.zRangeByScore(userIndexKey(userId), `(${now}`, '+inf');
+	if (ids.length === 0) return [];
+
+	const values = await redis.mGet(ids.map((id) => itemKey(userId, id)));
+	return values
+		.filter(Boolean)
+		.map((value) => JSON.parse(value))
+		.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt) || b.id.localeCompare(a.id));
+}
+
+export async function listCatchItems(_prisma, userId, now = new Date()) {
+	const redis = await getRedisClient();
+	return readItems(redis, userId, now.getTime());
+}
+
+export async function createCatchItem(_prisma, userId, input, now = new Date()) {
 	const body = requireObjectBody(input);
 	validateAllowedFields(body, ['content']);
 	if (typeof body.content !== 'string' || body.content.length === 0) {
@@ -26,31 +62,37 @@ export async function createCatchItem(prisma, userId, input, now = new Date()) {
 		throw validationError(`Catch content cannot exceed ${CATCH_CONTENT_LIMIT} characters.`);
 	}
 
+	const createdAt = now;
 	const expiresAt = new Date(now.getTime() + CATCH_LIFETIME_MS);
-	for (let attempt = 0; attempt < 3; attempt += 1) {
-		try {
-			return await prisma.$transaction(async (transaction) => {
-				const activeCount = await transaction.catchItem.count({
-					where: { userId, expiresAt: { gt: now } },
-				});
-				if (activeCount >= CATCH_ITEM_LIMIT) {
-					throw catchLimitError();
-				}
-				return transaction.catchItem.create({
-					data: { userId, content: body.content, createdAt: now, expiresAt },
-				});
-			}, { isolationLevel: 'Serializable' });
-		} catch (error) {
-			if (error instanceof HttpError) throw error;
-			if (error?.code !== 'P2034') throw error;
-			if (attempt === 2) {
-				throw catchLimitError('Catch changed in another request. Refresh and try again.');
-			}
-		}
+	const id = randomUUID();
+	const item = { id, userId, content: body.content, createdAt, expiresAt };
+	const redis = await getRedisClient();
+	const created = await redis.eval(createItemScript, {
+		keys: [userIndexKey(userId), itemKey(userId, id)],
+		arguments: [
+			String(now.getTime()),
+			String(CATCH_ITEM_LIMIT),
+			String(expiresAt.getTime()),
+			id,
+			JSON.stringify(item),
+			String(CATCH_LIFETIME_MS),
+		],
+	});
+	if (Number(created) === 0) {
+		throw new HttpError(
+			409,
+			'CATCH_LIMIT_REACHED',
+			`You can keep up to ${CATCH_ITEM_LIMIT} active Catch items. Delete one or wait for it to expire.`,
+		);
 	}
+	return item;
 }
 
-export async function deleteCatchItem(prisma, userId, itemId) {
-	const result = await prisma.catchItem.deleteMany({ where: { id: itemId, userId } });
-	if (result.count === 0) throw notFoundError('Catch item');
+export async function deleteCatchItem(_prisma, userId, itemId) {
+	const redis = await getRedisClient();
+	const deleted = await redis.eval(deleteItemScript, {
+		keys: [userIndexKey(userId), itemKey(userId, itemId)],
+		arguments: [itemId],
+	});
+	if (Number(deleted) === 0) throw notFoundError('Catch item');
 }
