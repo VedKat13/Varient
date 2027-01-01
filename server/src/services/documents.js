@@ -29,9 +29,9 @@ export async function createDocument(prisma, ownerId, projectId, input) {
 	validateAllowedFields(body, documentFields);
 	const name = validateName(body.name, 'Document name');
 	const content = validateContent(body.content);
+	await getOwnedProject(prisma, ownerId, projectId);
 	const draftContentHash = await storeContent(ownerId, content);
 
-	await getOwnedProject(prisma, ownerId, projectId);
 	try {
 		return await prisma.document.create({
 			data: { projectId, name, draftContentHash },
@@ -59,7 +59,11 @@ export async function updateDocument(prisma, ownerId, documentId, input) {
 
 	const data = {};
 	if ('name' in body) data.name = validateName(body.name, 'Document name');
-	if ('content' in body) data.draftContentHash = await storeContent(ownerId, validateContent(body.content));
+	if ('content' in body) {
+		const document = await findOwnedDocument(prisma, ownerId, documentId);
+		if (!document) throw notFoundError('Document');
+		data.draftContentHash = await storeContent(ownerId, validateContent(body.content));
+	}
 
 	try {
 		return await prisma.$transaction(async (transaction) => {

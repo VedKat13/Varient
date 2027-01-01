@@ -163,6 +163,7 @@ export async function updateBranchDraft(prisma, ownerId, documentId, branchName,
 		throw validationError('Branch draft content must be a string.');
 	}
 	const expectedUpdatedAt = parseExpectedUpdatedAt(body.expectedUpdatedAt);
+	await getOwnedDocument(prisma, ownerId, documentId);
 	const draftContentHash = await storeContent(ownerId, body.content);
 
 	return prisma.$transaction(async (transaction) => {

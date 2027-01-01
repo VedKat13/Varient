@@ -96,6 +96,8 @@ Open <http://localhost:5173>. Back up your database before applying migrations t
 
 Create a private Storage bucket named `varient-content` in Supabase. Set `SUPABASE_SERVICE_ROLE_KEY` in the project root `.env.local`; never use a `VITE_` prefix for this key.
 
+The database migration also enforces that the default bucket is private and grants authenticated users access only to objects under their own user-ID folder. If `SUPABASE_STORAGE_BUCKET` is changed, update the bucket ID in that migration before deploying it. The server uses the service-role key, which bypasses Storage RLS, so API ownership checks remain mandatory and are performed before content is read or written. Document downloads currently go through the API; signed URLs are not needed unless the client later downloads directly from Storage.
+
 For a database that already has content, stop the app, back up the database, then run `npm run storage:migrate`. The script uploads and SHA-256 verifies all document drafts, branch drafts, and commit snapshots before replacing each legacy text value with its hash. It is safe to rerun after an interrupted backfill. Once it completes, apply the schema rename with `npm run prisma:migrate:deploy`, then restart the app. Do not deploy the new app schema before the backfill has completed.
 
 In Supabase, require email confirmation and add `/auth/callback` and `/reset-password` on your site's address to the redirect URLs. Email to people outside your Supabase team needs custom SMTP.
