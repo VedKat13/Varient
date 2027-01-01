@@ -125,6 +125,9 @@ export default function ProfilePage() {
 			});
 			setAvatarUrl(signedAvatarUrl);
 			setAvatarFailed(false);
+			window.dispatchEvent(new CustomEvent('varient:profile-avatar-updated', {
+				detail: { avatarUrl: signedAvatarUrl },
+			}));
 			setAvatarStatus('Profile image updated.');
 		} catch (uploadError) {
 			setAvatarError(uploadError.message || 'Unable to upload the profile image.');

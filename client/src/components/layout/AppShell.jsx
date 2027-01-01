@@ -28,6 +28,47 @@ export default function AppShell({
 	const [signingOut, setSigningOut] = useState(false);
 	const [signOutError, setSignOutError] = useState('');
 	const [online, setOnline] = useState(() => navigator.onLine);
+	const [profileAvatarUrl, setProfileAvatarUrl] = useState(
+		session?.user?.user_metadata?.avatar_url ?? session?.user?.user_metadata?.picture ?? '',
+	);
+	const profileName = session?.user?.user_metadata?.full_name
+		?? session?.user?.user_metadata?.name
+		?? session?.user?.name
+		?? session?.user?.email
+		?? '';
+	const profileInitials = profileName.trim().split(/\s+/).slice(0, 2)
+		.map((part) => part[0]?.toUpperCase() ?? '').join('');
+
+	useEffect(() => {
+		setProfileAvatarUrl(
+			session?.user?.user_metadata?.avatar_url
+				?? session?.user?.user_metadata?.picture
+				?? '',
+		);
+	}, [session?.user?.id, session?.user?.user_metadata?.avatar_url, session?.user?.user_metadata?.picture]);
+
+	useEffect(() => {
+		let active = true;
+		if (!session?.user?.id) return () => { active = false; };
+		apiRequest('/api/v1/me')
+			.then(async ({ user: profile }) => {
+				if (!active || !profile.image) return;
+				const { avatarUrl } = await apiRequest('/api/v1/profile/avatar-url', { cacheResponse: false });
+				if (active && avatarUrl) setProfileAvatarUrl(avatarUrl);
+			})
+			.catch(() => {
+				// Keep the auth-provider picture or initials if the app avatar is unavailable.
+			});
+		return () => { active = false; };
+	}, [session?.user?.id]);
+
+	useEffect(() => {
+		const updateAvatar = (event) => {
+			if (typeof event.detail?.avatarUrl === 'string') setProfileAvatarUrl(event.detail.avatarUrl);
+		};
+		window.addEventListener('varient:profile-avatar-updated', updateAvatar);
+		return () => window.removeEventListener('varient:profile-avatar-updated', updateAvatar);
+	}, []);
 
 	useEffect(() => {
 		const markOnline = () => setOnline(true);
@@ -186,6 +227,8 @@ export default function AppShell({
 					onSignOut={() => void signOut()}
 					signingOut={signingOut}
 					signOutError={signOutError}
+					profileAvatarUrl={profileAvatarUrl}
+					profileInitials={profileInitials}
 				/>
 				{!online && (
 					<div className="offline-banner" role="status">

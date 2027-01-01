@@ -59,8 +59,11 @@ export default function TopBar({
 	onSignOut,
 	signingOut = false,
 	signOutError = '',
+	profileAvatarUrl = '',
+	profileInitials = '',
 }) {
 	const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+	const [avatarFailed, setAvatarFailed] = useState(false);
 	const profileMenuRef = useRef(null);
 	const profileButtonRef = useRef(null);
 
@@ -81,6 +84,10 @@ export default function TopBar({
 			document.removeEventListener('keydown', closeOnEscape);
 		};
 	}, [profileMenuOpen]);
+
+	useEffect(() => {
+		setAvatarFailed(false);
+	}, [profileAvatarUrl]);
 
 	return (
 		<header className={`topbar${status ? ` topbar--status-${status}` : ''}`}>
@@ -126,10 +133,18 @@ export default function TopBar({
 						aria-controls="topbar-profile-menu"
 						onClick={() => setProfileMenuOpen((open) => !open)}
 					>
-						<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
-							<circle cx="12" cy="8" r="3.5" />
-							<path d="M5 19.5a7 7 0 0 1 14 0" strokeLinecap="round" />
-						</svg>
+						<span className="topbar-profile-avatar" aria-hidden="true">
+							{profileInitials && <span>{profileInitials}</span>}
+							{profileAvatarUrl && !avatarFailed && (
+								<img src={profileAvatarUrl} alt="" onError={() => setAvatarFailed(true)} />
+							)}
+							{!profileInitials && (!profileAvatarUrl || avatarFailed) && (
+								<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+									<circle cx="12" cy="8" r="3.5" />
+									<path d="M5 19.5a7 7 0 0 1 14 0" strokeLinecap="round" />
+								</svg>
+							)}
+						</span>
 					</button>
 					{profileMenuOpen && (
 						<nav className="topbar-profile-dropdown" id="topbar-profile-menu" aria-label="Profile options">

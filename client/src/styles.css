@@ -3085,7 +3085,32 @@ button:disabled,
 	color: #d4d4d8;
 }
 
-.topbar-profile-link svg {
+.topbar-profile-avatar {
+	position: relative;
+	display: grid;
+	width: 28px;
+	height: 28px;
+	flex: 0 0 28px;
+	place-items: center;
+	overflow: hidden;
+	border: 1px solid var(--border-strong);
+	background: var(--bg-elevated);
+	color: var(--accent);
+	font-family: var(--font-mono);
+	font-size: 0.72rem;
+	font-weight: 800;
+}
+
+.topbar-profile-avatar img {
+	position: absolute;
+	inset: 0;
+	width: 100%;
+	height: 100%;
+	object-fit: cover;
+	background: var(--bg-elevated);
+}
+
+.topbar-profile-avatar svg {
 	width: 24px;
 	height: 24px;
 	flex-shrink: 0;
@@ -3354,9 +3379,10 @@ button:disabled,
 		height: 34px;
 		justify-content: center;
 	}
-	.topbar-profile-link svg {
+	.topbar-profile-avatar {
 		width: 20px;
 		height: 20px;
+		flex-basis: 20px;
 	}
 	.topbar-download-menu summary {
 		box-sizing: border-box;
