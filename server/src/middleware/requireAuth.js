@@ -95,9 +95,11 @@ export function createRequireAuth({
 		request.user = {
 			...authUser,
 			id: appUser.id,
+			supabaseAuthId: authUser.id,
 			name: appUser.name,
 			firstName: appUser.firstName,
 			lastName: appUser.lastName,
+			image: appUser.image,
 			profileUpdateRequired,
 			profileUpdateVersion: appUser.profileUpdateVersion,
 		};

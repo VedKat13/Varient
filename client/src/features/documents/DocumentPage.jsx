@@ -2,7 +2,6 @@ import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { Link, useBlocker, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import AppShell from '../../components/layout/AppShell.jsx';
 import BranchMenu from '../../components/ui/BranchMenu.jsx';
-import CopyHashButton from '../../components/ui/CopyHashButton.jsx';
 import Dialog from '../../components/ui/Dialog.jsx';
 import RestoreDialog from '../../components/versions/RestoreDialog.jsx';
 import CommitDiffViewer from '../versions/CommitDiffViewer.jsx';
@@ -17,7 +16,7 @@ import {
 	writeEditorSettings,
 	writeLocalDraft,
 } from '../../lib/draftStorage.js';
-import { formatRelativeTime, shortHash } from '../../lib/formatTime.js';
+import { formatRelativeTime } from '../../lib/formatTime.js';
 import { apiRequest } from '../../services/api.js';
 
 const MarkdownEditor = lazy(() => import('../../components/MarkdownEditor.jsx'));
@@ -52,6 +51,7 @@ export default function DocumentPage() {
 	const [committing, setCommitting] = useState(false);
 	const [hasUncommittedChanges, setHasUncommittedChanges] = useState(false);
 	const [allCommits, setAllCommits] = useState([]);
+	const [historyPanelOpen, setHistoryPanelOpen] = useState(false);
 	const [historyLoading, setHistoryLoading] = useState(true);
 	const [historyError, setHistoryError] = useState('');
 	const [selectedCommit, setSelectedCommit] = useState(null);
@@ -66,6 +66,24 @@ export default function DocumentPage() {
 	const [draftComparisonLoading, setDraftComparisonLoading] = useState(false);
 	const [draftComparisonError, setDraftComparisonError] = useState('');
 	const editorSettingsRef = useRef(null);
+	const historyToggleRef = useRef(null);
+	const historyCloseRef = useRef(null);
+
+	useEffect(() => {
+		if (!historyPanelOpen) return undefined;
+		const previousOverflow = document.body.style.overflow;
+		document.body.style.overflow = 'hidden';
+		historyCloseRef.current?.focus();
+		function closeOnEscape(event) {
+			if (event.key === 'Escape') setHistoryPanelOpen(false);
+		}
+		window.addEventListener('keydown', closeOnEscape);
+		return () => {
+			document.body.style.overflow = previousOverflow;
+			window.removeEventListener('keydown', closeOnEscape);
+			historyToggleRef.current?.focus();
+		};
+	}, [historyPanelOpen]);
 
 	useEffect(() => {
 		if (!settingsOpen) return undefined;
@@ -725,7 +743,6 @@ export default function DocumentPage() {
 						: 'Saved';
 	const docBase = `/projects/${projectId}/documents/${documentId}`;
 	const branchQuery = branchName !== 'main' ? `?branch=${encodeURIComponent(branchName)}` : '';
-	const headCommit = commits[0] ?? null;
 
 	return (
 		<AppShell
@@ -815,9 +832,18 @@ export default function DocumentPage() {
 									maxLength={100}
 									disabled={editorLocked}
 								/>
-								{headCommit && <span className="hash-chip">HEAD {shortHash(headCommit.hash)}</span>}
 							</div>
 							<div className="actions-row">
+								<button
+									ref={historyToggleRef}
+									className="editor-history-trigger button-secondary"
+									type="button"
+									aria-expanded={historyPanelOpen}
+									aria-controls="document-history-panel"
+									onClick={() => setHistoryPanelOpen(true)}
+								>
+									History <span className="sidebar-badge">{commits.length}</span>
+								</button>
 								{(dirty || saveState === 'failed') && (
 									<button
 										className="btn-flat btn-flat--accent"
@@ -906,9 +932,28 @@ export default function DocumentPage() {
 						</div>
 					</main>
 
-					<aside className="history-panel" aria-label="Commit history">
+					<button
+						className={`history-panel-backdrop${historyPanelOpen ? ' is-open' : ''}`}
+						type="button"
+						tabIndex={-1}
+						aria-label="Close commit history"
+						onClick={() => setHistoryPanelOpen(false)}
+					/>
+					<aside
+						id="document-history-panel"
+						className={`history-panel${historyPanelOpen ? ' is-open' : ''}`}
+						aria-label="Commit history"
+					>
 						<div className="history-panel-header">
 							<span className="history-panel-title">History · {commits.length}</span>
+							<button
+								ref={historyCloseRef}
+								className="editor-history-close button-secondary"
+								type="button"
+								onClick={() => setHistoryPanelOpen(false)}
+							>
+								Close
+							</button>
 							<Link className="btn-flat" to={`${docBase}/history${branchQuery}`}>Full view</Link>
 						</div>
 						{historyError && <div style={{ padding: 12 }}><p className="error" role="alert">{historyError}</p></div>}
@@ -925,7 +970,6 @@ export default function DocumentPage() {
 											{index === 0 && <span className="tag-head">HEAD</span>}
 											{commit.isInherited && <span className="tag-inherited">from {commit.branchName}</span>}
 											<span>{formatRelativeTime(commit.createdAt)}</span>
-											<span className="hash-chip">{shortHash(commit.hash)}</span>
 										</div>
 										<div className="side-commit-actions">
 											<button className="btn-flat" type="button" onClick={() => void inspectCommit(commit.id)}>
@@ -1064,8 +1108,6 @@ export default function DocumentPage() {
 							<span>{selectedCommit.authorName}</span>
 							<span>·</span>
 							<span>{new Date(selectedCommit.createdAt).toLocaleString()}</span>
-							<span className="hash-chip">{shortHash(selectedCommit.hash)}</span>
-							<CopyHashButton hash={selectedCommit.hash} label="Copy full hash" />
 						</div>
 						<pre style={{
 							margin: 0,

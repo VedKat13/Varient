@@ -130,7 +130,7 @@ function logLatency(method, path, duration, response) {
 	console.warn(`[api latency] ${method} ${path}: ${duration.toFixed(0)}ms total; server timing: ${timing}`);
 }
 
-export async function apiRequest(path, { method = 'GET', body } = {}) {
+export async function apiRequest(path, { method = 'GET', body, cacheResponse = true } = {}) {
 	const normalizedMethod = method.toUpperCase();
 	let sessionData;
 	try {
@@ -146,7 +146,7 @@ export async function apiRequest(path, { method = 'GET', body } = {}) {
 
 	const userId = sessionData.session?.user?.id;
 	const key = userId ? cacheKey(path, userId) : null;
-	const cacheableGet = normalizedMethod === 'GET' && key && !path.startsWith('/api/v1/me');
+	const cacheableGet = cacheResponse && normalizedMethod === 'GET' && key && !path.startsWith('/api/v1/me');
 	if (cacheableGet) {
 		const cached = readCachedResponse(key);
 		if (cached) return cached.data;

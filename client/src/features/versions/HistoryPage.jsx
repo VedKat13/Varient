@@ -2,11 +2,10 @@ import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import AppShell from '../../components/layout/AppShell.jsx';
 import BranchMenu from '../../components/ui/BranchMenu.jsx';
-import CopyHashButton from '../../components/ui/CopyHashButton.jsx';
 import RestoreDialog from '../../components/versions/RestoreDialog.jsx';
 import { getBranchHistory } from '../../lib/branchHistory.js';
 import { buildHistoryGraph } from '../../lib/historyGraph.js';
-import { formatRelativeTime, shortHash } from '../../lib/formatTime.js';
+import { formatRelativeTime } from '../../lib/formatTime.js';
 import { apiRequest } from '../../services/api.js';
 
 export default function HistoryPage() {
@@ -237,7 +236,6 @@ export default function HistoryPage() {
 												<span>{commit.authorName}</span>
 												<span>·</span>
 												<span title={new Date(commit.createdAt).toLocaleString()}>{formatRelativeTime(commit.createdAt)}</span>
-												<span className="hash-chip">{shortHash(commit.hash)}</span>
 											</div>
 										</div>
 										<div className="actions-row">
@@ -278,8 +276,6 @@ export default function HistoryPage() {
 										<span>{selectedCommit.authorName}</span>
 										<span>·</span>
 										<span>{new Date(selectedCommit.createdAt).toLocaleString()}</span>
-										<span className="hash-chip">{shortHash(selectedCommit.hash)}</span>
-										<CopyHashButton hash={selectedCommit.hash} label="Copy full hash" />
 									</div>
 									<pre>{selectedCommit.content || '(empty document)'}</pre>
 								</>

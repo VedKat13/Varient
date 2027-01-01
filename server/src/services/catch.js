@@ -30,6 +30,15 @@ redis.call('ZREM', KEYS[1], ARGV[1])
 return 1
 `;
 
+const deleteUserItemsScript = `
+local ids = redis.call('ZRANGE', KEYS[1], 0, -1)
+for _, id in ipairs(ids) do
+  redis.call('DEL', ARGV[1] .. id)
+end
+redis.call('DEL', KEYS[1])
+return #ids
+`;
+
 async function timedRedisCall(action) {
 	const startedAt = performance.now();
 	try {
@@ -106,4 +115,12 @@ export async function deleteCatchItem(_prisma, userId, itemId) {
 		arguments: [itemId],
 	}));
 	if (Number(deleted) === 0) throw notFoundError('Catch item');
+}
+
+export async function deleteAllCatchItems(_prisma, userId) {
+	const redis = await getRedisClient();
+	await timedRedisCall(() => redis.eval(deleteUserItemsScript, {
+		keys: [userIndexKey(userId)],
+		arguments: [`${CATCH_KEY_PREFIX}:item:${userId}:`],
+	}));
 }

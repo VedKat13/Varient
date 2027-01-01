@@ -53,6 +53,7 @@ export function createApp({
 				name: request.user.name,
 				firstName: request.user.firstName,
 				lastName: request.user.lastName,
+				image: request.user.image,
 			},
 			profileUpdateRequired: request.user.profileUpdateRequired,
 			profileUpdateVersion: PROFILE_UPDATE_VERSION,
