@@ -887,6 +887,56 @@ button:disabled,
 	font-size: 0.86rem;
 }
 
+.catch-loading {
+	display: grid;
+	gap: 8px;
+	padding: 8px 0;
+}
+
+.catch-loading span {
+	display: block;
+	width: 100%;
+	height: 40px;
+	border: 1px solid var(--border);
+	background: linear-gradient(100deg, var(--bg-surface) 25%, var(--bg-elevated) 45%, var(--bg-surface) 65%);
+	background-size: 220% 100%;
+	animation: catch-skeleton 1.2s ease-in-out infinite;
+}
+
+.catch-loading span:nth-child(2) { width: 88%; }
+.catch-loading span:nth-child(3) { width: 72%; }
+
+.request-activity {
+	position: fixed;
+	z-index: 1000;
+	top: 0;
+	left: 0;
+	width: 100%;
+	height: 3px;
+	overflow: hidden;
+	background: color-mix(in srgb, var(--accent) 24%, transparent);
+	pointer-events: none;
+}
+
+.request-activity span {
+	display: block;
+	width: 36%;
+	height: 100%;
+	background: var(--accent);
+	transform-origin: left center;
+	animation: request-progress 1.25s ease-in-out infinite;
+}
+
+@keyframes catch-skeleton {
+	to { background-position: -220% 0; }
+}
+
+@keyframes request-progress {
+	0% { transform: translateX(-100%) scaleX(.65); }
+	55% { transform: translateX(115%) scaleX(1); }
+	100% { transform: translateX(320%) scaleX(.7); }
+}
+
 .document-branch-story.is-compact {
 	width: 100%;
 	height: 100%;
@@ -1019,6 +1069,10 @@ button:disabled,
 }
 
 @media (prefers-reduced-motion: reduce) {
+	.catch-loading span,
+	.request-activity span {
+		animation: none;
+	}
 	.story-page,
 	.story-sticker {
 		animation: none;

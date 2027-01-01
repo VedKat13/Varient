@@ -4,7 +4,6 @@ import { apiRequest } from '../../services/api.js';
 import { formatCatchCountdown, splitCatchLinks } from '../../lib/catchFormatting.js';
 
 const MAX_CHARACTERS = 10000;
-const REFRESH_INTERVAL_MS = 10000;
 
 function CatchContent({ content }) {
 	return splitCatchLinks(content).map((part, index) => part.type === 'link'
@@ -49,22 +48,10 @@ export default function CatchPanel() {
 	useEffect(() => {
 		mounted.current = true;
 		void refresh();
-		const refreshOnFocus = () => void refresh();
-		const refreshOnVisibility = () => {
-			if (document.visibilityState === 'visible') void refresh();
-		};
-		const refreshTimer = window.setInterval(() => {
-			if (document.visibilityState === 'visible') void refresh();
-		}, REFRESH_INTERVAL_MS);
 		const clockTimer = window.setInterval(() => setNow(Date.now()), 1000);
-		window.addEventListener('focus', refreshOnFocus);
-		document.addEventListener('visibilitychange', refreshOnVisibility);
 		return () => {
 			mounted.current = false;
-			window.clearInterval(refreshTimer);
 			window.clearInterval(clockTimer);
-			window.removeEventListener('focus', refreshOnFocus);
-			document.removeEventListener('visibilitychange', refreshOnVisibility);
 		};
 	}, [refresh]);
 
@@ -215,7 +202,11 @@ export default function CatchPanel() {
 			{error && <p className="error catch-feedback" role="alert">{error}</p>}
 			{notice && <p className="success catch-feedback" role="status">{notice}</p>}
 			{loading ? (
-				<p className="muted catch-empty">Loading Catch…</p>
+				<div className="catch-loading" role="status" aria-label="Loading Catch">
+					<span />
+					<span />
+					<span />
+				</div>
 			) : activeItems.length === 0 ? (
 				<p className="muted catch-empty">Nothing caught yet.</p>
 			) : (

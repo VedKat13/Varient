@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto';
+import { performance } from 'node:perf_hooks';
 import { getRedisClient } from '../lib/redis.js';
 import { HttpError, notFoundError, validationError } from '../lib/httpError.js';
 import { requireObjectBody, validateAllowedFields } from '../lib/requestValidation.js';
+import { recordExternalTiming } from '../lib/requestTiming.js';
 
 export const CATCH_ITEM_LIMIT = 20;
 export const CATCH_CONTENT_LIMIT = 10000;
@@ -28,6 +30,15 @@ redis.call('ZREM', KEYS[1], ARGV[1])
 return 1
 `;
 
+async function timedRedisCall(action) {
+	const startedAt = performance.now();
+	try {
+		return await action();
+	} finally {
+		recordExternalTiming('redis', performance.now() - startedAt);
+	}
+}
+
 function userIndexKey(userId) {
 	return `${CATCH_KEY_PREFIX}:user:${userId}`;
 }
@@ -37,10 +48,10 @@ function itemKey(userId, itemId) {
 }
 
 async function readItems(redis, userId, now) {
-	const ids = await redis.zRangeByScore(userIndexKey(userId), `(${now}`, '+inf');
+	const ids = await timedRedisCall(() => redis.zRangeByScore(userIndexKey(userId), `(${now}`, '+inf'));
 	if (ids.length === 0) return [];
 
-	const values = await redis.mGet(ids.map((id) => itemKey(userId, id)));
+	const values = await timedRedisCall(() => redis.mGet(ids.map((id) => itemKey(userId, id))));
 	return values
 		.filter(Boolean)
 		.map((value) => JSON.parse(value))
@@ -67,7 +78,7 @@ export async function createCatchItem(_prisma, userId, input, now = new Date()) 
 	const id = randomUUID();
 	const item = { id, userId, content: body.content, createdAt, expiresAt };
 	const redis = await getRedisClient();
-	const created = await redis.eval(createItemScript, {
+	const created = await timedRedisCall(() => redis.eval(createItemScript, {
 		keys: [userIndexKey(userId), itemKey(userId, id)],
 		arguments: [
 			String(now.getTime()),
@@ -77,7 +88,7 @@ export async function createCatchItem(_prisma, userId, input, now = new Date()) 
 			JSON.stringify(item),
 			String(CATCH_LIFETIME_MS),
 		],
-	});
+	}));
 	if (Number(created) === 0) {
 		throw new HttpError(
 			409,
@@ -90,9 +101,9 @@ export async function createCatchItem(_prisma, userId, input, now = new Date()) 
 
 export async function deleteCatchItem(_prisma, userId, itemId) {
 	const redis = await getRedisClient();
-	const deleted = await redis.eval(deleteItemScript, {
+	const deleted = await timedRedisCall(() => redis.eval(deleteItemScript, {
 		keys: [userIndexKey(userId), itemKey(userId, itemId)],
 		arguments: [itemId],
-	});
+	}));
 	if (Number(deleted) === 0) throw notFoundError('Catch item');
 }

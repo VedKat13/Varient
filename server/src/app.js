@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { checkDatabase, prisma } from './config/database.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import { requireAuth } from './middleware/requireAuth.js';
+import { requestTimingMiddleware } from './lib/requestTiming.js';
 import { createDocumentRouter } from './routes/documents.js';
 import { createProjectRouter } from './routes/projects.js';
 import { createCatchRouter } from './routes/catch.js';
@@ -19,6 +20,7 @@ export function createApp({
 	const mergeJsonParser = express.json({ limit: '8mb' });
 
 	app.disable('x-powered-by');
+	app.use(requestTimingMiddleware);
 	app.use((request, response, next) => {
 		const isMergeSubmission = request.method === 'POST'
 			&& /^\/api\/v1\/documents\/[^/]+\/merges$/.test(request.path);

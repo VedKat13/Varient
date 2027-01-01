@@ -4,7 +4,7 @@ import AppShell from '../../components/layout/AppShell.jsx';
 import { useSupabaseSession } from '../../hooks/useSupabaseSession.js';
 import { formatRelativeTime } from '../../lib/formatTime.js';
 import { supabase } from '../../lib/supabase.js';
-import { apiRequest } from '../../services/api.js';
+import { apiRequest, invalidateApiCache } from '../../services/api.js';
 
 export default function ProfilePage() {
 	const { session } = useSupabaseSession();
@@ -40,6 +40,7 @@ export default function ProfilePage() {
 			const fullName = name.trim();
 			const { error: updateError } = await supabase.auth.updateUser({ data: { full_name: fullName } });
 			if (updateError) throw updateError;
+			invalidateApiCache(user.id);
 			setName(fullName);
 			setSavedName(fullName);
 			setSaved(true);
