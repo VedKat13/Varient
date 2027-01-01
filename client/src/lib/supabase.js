@@ -36,3 +36,14 @@ export function clearPasswordRecoverySession() {
 	passwordRecoveryActive = false;
 	window.sessionStorage.removeItem(passwordRecoveryKey);
 }
+
+export async function signOutOtherSessions() {
+	return supabase.auth.signOut({ scope: 'others' });
+}
+
+export async function updatePasswordAndSignOutOtherSessions(password) {
+	const { error } = await supabase.auth.updateUser({ password });
+	if (error) throw error;
+	const { error: signOutError } = await signOutOtherSessions();
+	return { signOutError };
+}

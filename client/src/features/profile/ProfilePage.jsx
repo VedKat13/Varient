@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import AppShell from '../../components/layout/AppShell.jsx';
 import ActionIconButton from '../../components/ui/ActionIconButton.jsx';
 import { useSupabaseSession } from '../../hooks/useSupabaseSession.js';
-import { supabase } from '../../lib/supabase.js';
+import { signOutOtherSessions, supabase, updatePasswordAndSignOutOtherSessions } from '../../lib/supabase.js';
 import { apiRequest, invalidateApiCache } from '../../services/api.js';
 import { downloadBlob } from '../../lib/download.js';
 import PasswordInput from '../auth/PasswordInput.jsx';
@@ -27,6 +27,8 @@ export default function ProfilePage() {
 	const [newPassword, setNewPassword] = useState('');
 	const [confirmPassword, setConfirmPassword] = useState('');
 	const [passwordSaving, setPasswordSaving] = useState(false);
+	const [retryingOtherSessionSignOut, setRetryingOtherSessionSignOut] = useState(false);
+	const [otherSessionSignOutRequired, setOtherSessionSignOutRequired] = useState(false);
 	const [passwordError, setPasswordError] = useState('');
 	const [passwordStatus, setPasswordStatus] = useState('');
 	const [avatarUrl, setAvatarUrl] = useState('');
@@ -215,15 +217,35 @@ export default function ProfilePage() {
 		}
 		setPasswordSaving(true);
 		try {
-			const { error: updateError } = await supabase.auth.updateUser({ password: newPassword });
-			if (updateError) throw updateError;
+			const { signOutError } = await updatePasswordAndSignOutOtherSessions(newPassword);
 			setNewPassword('');
 			setConfirmPassword('');
-			setPasswordStatus('Password updated.');
+			if (signOutError) {
+				setOtherSessionSignOutRequired(true);
+				setPasswordError(`Password updated, but other sessions could not be signed out: ${signOutError.message || 'Please retry.'}`);
+			} else {
+				setOtherSessionSignOutRequired(false);
+				setPasswordStatus('Password updated. Other sessions signed out.');
+			}
 		} catch (requestError) {
 			setPasswordError(requestError.message || 'Unable to update password.');
 		} finally {
 			setPasswordSaving(false);
+		}
+	}
+
+	async function retrySignOutOtherSessions() {
+		setRetryingOtherSessionSignOut(true);
+		setPasswordError('');
+		try {
+			const { error: signOutError } = await signOutOtherSessions();
+			if (signOutError) throw signOutError;
+			setOtherSessionSignOutRequired(false);
+			setPasswordStatus('Other sessions signed out.');
+		} catch (requestError) {
+			setPasswordError(requestError.message || 'Other sessions could not be signed out.');
+		} finally {
+			setRetryingOtherSessionSignOut(false);
 		}
 	}
 
@@ -438,6 +460,11 @@ export default function ProfilePage() {
 											</label>
 											{passwordError && <p className="error" role="alert">{passwordError}</p>}
 											{passwordStatus && <p className="success" role="status">{passwordStatus}</p>}
+											{otherSessionSignOutRequired && (
+												<button className="button-secondary" type="button" onClick={() => void retrySignOutOtherSessions()} disabled={retryingOtherSessionSignOut}>
+													{retryingOtherSessionSignOut ? 'Signing out other sessions…' : 'Retry signing out other sessions'}
+												</button>
+											)}
 											<ActionIconButton
 												icon="save"
 												className="profile-save-button"
