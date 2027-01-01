@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import AppShell from '../../components/layout/AppShell.jsx';
+import ActionIconButton from '../../components/ui/ActionIconButton.jsx';
 import { useSupabaseSession } from '../../hooks/useSupabaseSession.js';
 import { supabase } from '../../lib/supabase.js';
 import { apiRequest, invalidateApiCache } from '../../services/api.js';
@@ -384,13 +385,13 @@ export default function ProfilePage() {
 										</label>
 										{saveError && <p className="error" role="alert">{saveError}</p>}
 										{saveStatus && <p id="profile-save-status" className="muted" role="status">{saveStatus}</p>}
-										<button
+										<ActionIconButton
+											icon="save"
 											className="profile-save-button"
+											label={saving ? 'Saving profile' : 'Save profile changes'}
 											type="submit"
 											disabled={saving || !name.trim() || name.trim() === savedName}
-										>
-											{saving ? 'Saving…' : 'Save changes'}
-										</button>
+										/>
 									</form>
 								</section>
 
@@ -437,13 +438,13 @@ export default function ProfilePage() {
 											</label>
 											{passwordError && <p className="error" role="alert">{passwordError}</p>}
 											{passwordStatus && <p className="success" role="status">{passwordStatus}</p>}
-											<button
+											<ActionIconButton
+												icon="save"
 												className="profile-save-button"
+												label={passwordSaving ? 'Updating password' : 'Update password'}
 												type="submit"
 												disabled={passwordSaving || !newPassword || !confirmPassword}
-											>
-												{passwordSaving ? 'Updating…' : 'Update password'}
-											</button>
+											/>
 										</form>
 									) : (
 										<p className="muted">Password changes are managed by your connected sign-in provider.</p>
@@ -458,9 +459,7 @@ export default function ProfilePage() {
 											<h3>Export my data</h3>
 											<p className="muted">Download your profile, projects, document and branch history, and Catch items as JSON.</p>
 										</div>
-										<button type="button" className="profile-save-button" onClick={() => void exportAccountData()} disabled={exporting}>
-											{exporting ? 'Preparing…' : 'Export data'}
-										</button>
+										<ActionIconButton icon="download" label={exporting ? 'Preparing account export' : 'Export account data'} className="profile-save-button" onClick={() => void exportAccountData()} disabled={exporting} />
 									</div>
 									{exportError && <p className="error" role="alert">{exportError}</p>}
 									{exportStatus && <p className="success" role="status">{exportStatus}</p>}
@@ -485,9 +484,7 @@ export default function ProfilePage() {
 											</label>
 											<p id="profile-delete-help" className="muted">This action is permanent and cannot be reversed.</p>
 											{deleteError && <p className="error" role="alert">{deleteError}</p>}
-											<button className="profile-delete-button" type="submit" disabled={deleting || deleteConfirmation !== 'DELETE'}>
-												{deleting ? 'Deleting account…' : 'Delete account'}
-											</button>
+											<ActionIconButton icon="delete" label={deleting ? 'Deleting account' : 'Delete account'} className="profile-delete-button" type="submit" disabled={deleting || deleteConfirmation !== 'DELETE'} />
 										</form>
 									</div>
 								</section>

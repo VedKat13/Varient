@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import AppShell from '../../components/layout/AppShell.jsx';
+import ActionIconButton from '../../components/ui/ActionIconButton.jsx';
 import BranchMenu from '../../components/ui/BranchMenu.jsx';
 import RestoreDialog from '../../components/versions/RestoreDialog.jsx';
 import { getBranchHistory } from '../../lib/branchHistory.js';
@@ -239,9 +240,7 @@ export default function HistoryPage() {
 											</div>
 										</div>
 										<div className="actions-row">
-											<button className="btn-flat" type="button" onClick={() => void inspectCommit(commit.id)}>
-												Inspect
-											</button>
+											<ActionIconButton icon="view" className="btn-flat" label={`Inspect commit ${commit.message}`} onClick={() => void inspectCommit(commit.id)} />
 											{prev && (
 												<Link
 													className="btn-flat"
@@ -250,9 +249,7 @@ export default function HistoryPage() {
 													Diff vs prev
 												</Link>
 											)}
-											<button className="btn-flat" type="button" onClick={() => void openRestore(commit)}>
-												Restore
-											</button>
+											<ActionIconButton icon="restore" className="btn-flat" label={`Restore ${commit.message}`} onClick={() => void openRestore(commit)} />
 										</div>
 									</li>
 								);
@@ -268,9 +265,7 @@ export default function HistoryPage() {
 								<>
 									<div className="section-heading">
 										<h3 style={{ margin: 0 }}>{selectedCommit.message}</h3>
-										<button className="btn-flat" type="button" onClick={() => void openRestore(selectedCommit)}>
-											Restore
-										</button>
+										<ActionIconButton icon="restore" className="btn-flat" label={`Restore ${selectedCommit.message}`} onClick={() => void openRestore(selectedCommit)} />
 									</div>
 									<div className="commit-meta">
 										<span>{selectedCommit.authorName}</span>

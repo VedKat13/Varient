@@ -1,9 +1,9 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
-import { Link, useBlocker, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { useBlocker, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import AppShell from '../../components/layout/AppShell.jsx';
+import ActionIconButton from '../../components/ui/ActionIconButton.jsx';
 import BranchMenu from '../../components/ui/BranchMenu.jsx';
 import Dialog from '../../components/ui/Dialog.jsx';
-import RestoreDialog from '../../components/versions/RestoreDialog.jsx';
 import CommitDiffViewer from '../versions/CommitDiffViewer.jsx';
 import { useSupabaseSession } from '../../hooks/useSupabaseSession.js';
 import { getBranchHistory, getBranchStatus } from '../../lib/branchHistory.js';
@@ -16,7 +16,6 @@ import {
 	writeEditorSettings,
 	writeLocalDraft,
 } from '../../lib/draftStorage.js';
-import { formatRelativeTime } from '../../lib/formatTime.js';
 import { apiRequest } from '../../services/api.js';
 
 const MarkdownEditor = lazy(() => import('../../components/MarkdownEditor.jsx'));
@@ -51,39 +50,12 @@ export default function DocumentPage() {
 	const [committing, setCommitting] = useState(false);
 	const [hasUncommittedChanges, setHasUncommittedChanges] = useState(false);
 	const [allCommits, setAllCommits] = useState([]);
-	const [historyPanelOpen, setHistoryPanelOpen] = useState(false);
-	const [historyLoading, setHistoryLoading] = useState(true);
 	const [historyError, setHistoryError] = useState('');
-	const [selectedCommit, setSelectedCommit] = useState(null);
-	const [snapshotLoading, setSnapshotLoading] = useState(false);
-	const [restoreCandidate, setRestoreCandidate] = useState(null);
-	const [restoreCommitMessage, setRestoreCommitMessage] = useState('Save changes before restore');
-	const [restoreBlockedDirty, setRestoreBlockedDirty] = useState(false);
-	const [restoreError, setRestoreError] = useState('');
-	const [restoringCommitId, setRestoringCommitId] = useState(null);
 	const [changesOpen, setChangesOpen] = useState(false);
 	const [draftComparison, setDraftComparison] = useState(null);
 	const [draftComparisonLoading, setDraftComparisonLoading] = useState(false);
 	const [draftComparisonError, setDraftComparisonError] = useState('');
 	const editorSettingsRef = useRef(null);
-	const historyToggleRef = useRef(null);
-	const historyCloseRef = useRef(null);
-
-	useEffect(() => {
-		if (!historyPanelOpen) return undefined;
-		const previousOverflow = document.body.style.overflow;
-		document.body.style.overflow = 'hidden';
-		historyCloseRef.current?.focus();
-		function closeOnEscape(event) {
-			if (event.key === 'Escape') setHistoryPanelOpen(false);
-		}
-		window.addEventListener('keydown', closeOnEscape);
-		return () => {
-			document.body.style.overflow = previousOverflow;
-			window.removeEventListener('keydown', closeOnEscape);
-			historyToggleRef.current?.focus();
-		};
-	}, [historyPanelOpen]);
 
 	useEffect(() => {
 		if (!settingsOpen) return undefined;
@@ -120,7 +92,7 @@ export default function DocumentPage() {
 	);
 	const activeBranch = branches.find((entry) => entry.name === branchName);
 	const commits = getBranchHistory(activeBranch, allCommits);
-	const editorLocked = committing || restoringCommitId !== null;
+	const editorLocked = committing;
 	const dirty = savedSnapshot !== null && (name !== savedSnapshot.name || content !== savedSnapshot.content);
 	const hasPendingDraft = dirty || saveState === 'saving' || saveState === 'failed' || Boolean(conflict);
 	const blocker = useBlocker(({ currentLocation, nextLocation }) =>
@@ -203,7 +175,6 @@ export default function DocumentPage() {
 		setSavedSnapshot(null);
 		setConflict(null);
 		setError('');
-		setSelectedCommit(null);
 		setStorageWarning('');
 		setSaveState('loading');
 		if (!userId) return () => { active = false; };
@@ -268,7 +239,6 @@ export default function DocumentPage() {
 
 	useEffect(() => {
 		let active = true;
-		setHistoryLoading(true);
 		setHistoryError('');
 		apiRequest(`/api/v1/documents/${documentId}/commits`)
 			.then(({ commits: result }) => {
@@ -276,9 +246,6 @@ export default function DocumentPage() {
 			})
 			.catch((loadError) => {
 				if (active) setHistoryError(loadError.message);
-			})
-			.finally(() => {
-				if (active) setHistoryLoading(false);
 			});
 		return () => { active = false; };
 	}, [documentId, branchName]);
@@ -290,21 +257,6 @@ export default function DocumentPage() {
 			setAllCommits(result);
 		} catch (loadError) {
 			setHistoryError(loadError.message);
-		}
-	}
-
-	async function inspectCommit(commitId) {
-		setSnapshotLoading(true);
-		setHistoryError('');
-		try {
-			const { commit } = await apiRequest(`/api/v1/documents/${documentId}/commits/${commitId}`);
-			setSelectedCommit(commit);
-			return commit;
-		} catch (loadError) {
-			setHistoryError(loadError.message);
-			return null;
-		} finally {
-			setSnapshotLoading(false);
 		}
 	}
 
@@ -528,141 +480,6 @@ export default function DocumentPage() {
 		}
 	}
 
-	async function previewRestore(commit) {
-		const snapshot = await inspectCommit(commit.id);
-		if (snapshot) {
-			setSelectedCommit(null);
-			setRestoreCommitMessage('Save changes before restore');
-			setRestoreBlockedDirty(hasUncommittedChanges);
-			setRestoreError('');
-			setRestoreCandidate(snapshot);
-		}
-	}
-
-	async function performRestore(commit, expectedUpdatedAt) {
-		const { document: restored, branch } = await apiRequest(
-			`/api/v1/documents/${documentId}/commits/${commit.id}/restore`,
-			{
-				method: 'POST',
-				body: { expectedUpdatedAt, branchName },
-			},
-		);
-		version.current = restored.updatedAt;
-		documentVersion.current = restored.documentUpdatedAt ?? documentVersion.current;
-		setBranches((current) => current.map((entry) => entry.name === branchName
-			? { ...entry, headCommitId: branch.headCommitId, hasUncommittedChanges: false }
-			: entry));
-		setHasUncommittedChanges(false);
-		setRestoreBlockedDirty(false);
-		const restoredDraft = { name: restored.name, content: restored.content };
-		latestDraft.current = restoredDraft;
-		setDocument(restored);
-		setName(restored.name);
-		setContent(restored.content);
-		setSavedSnapshot(restoredDraft);
-		setConflict(null);
-		setError('');
-		setRestoreError('');
-		setSaveState('saved');
-		setSelectedCommit(null);
-		setRestoreCandidate(null);
-		try {
-			clearLocalDraft(draftKey(userId, documentId, branchName));
-			setStorageWarning('');
-		} catch {
-			setStorageWarning('Snapshot restored, but the local recovery copy could not be cleared.');
-		}
-		await refreshHistory();
-	}
-
-	async function commitThenRestore() {
-		const commit = restoreCandidate;
-		if (!commit) return;
-		if (dirty || saveState !== 'saved' || conflict) {
-			setRestoreError('Save or resolve your current draft before restoring a snapshot.');
-			return;
-		}
-		const message = restoreCommitMessage.trim();
-		if (!message) {
-			setRestoreError('Enter a commit message for your current changes before restoring.');
-			return;
-		}
-		setRestoringCommitId(commit.id);
-		setRestoreError('');
-		try {
-			const { document: committedDoc, branch: committedBranch } = await apiRequest(
-				`/api/v1/documents/${documentId}/commits`,
-				{
-					method: 'POST',
-					body: {
-						message,
-						expectedUpdatedAt: version.current,
-						branchName,
-					},
-				},
-			);
-			version.current = committedDoc.updatedAt;
-			documentVersion.current = committedDoc.documentUpdatedAt ?? documentVersion.current;
-			setDocument(committedDoc);
-			setBranches((current) => current.map((entry) => entry.name === branchName
-				? { ...entry, headCommitId: committedBranch.headCommitId, hasUncommittedChanges: false }
-				: entry));
-			setHasUncommittedChanges(false);
-			setRestoreBlockedDirty(false);
-			setSavedSnapshot({ name: committedDoc.name, content: committedDoc.content });
-			latestDraft.current = { name: committedDoc.name, content: committedDoc.content };
-
-			await performRestore(commit, committedDoc.updatedAt);
-		} catch (stepError) {
-			const errorCode = stepError.body?.error?.code;
-			setRestoreError(stepError.message);
-			if (errorCode === 'EMPTY_COMMIT') {
-				setHasUncommittedChanges(false);
-				setRestoreBlockedDirty(false);
-				await performRestore(commit, version.current);
-				return;
-			}
-			if (stepError.status === 409 && (errorCode === 'VERSION_CONFLICT' || errorCode === 'BRANCH_HEAD_CONFLICT')) {
-				setRestoreCandidate(null);
-				setError(stepError.message);
-				await openConflictFromServer(
-					stepError.body?.error?.latestDocument ?? stepError.body?.error?.latestBranch,
-				);
-			}
-		} finally {
-			setRestoringCommitId(null);
-		}
-	}
-
-	async function restoreSnapshot() {
-		const commit = restoreCandidate;
-		if (!commit) return;
-		if (dirty || saveState !== 'saved' || conflict) {
-			setRestoreError('Save or resolve your current draft before restoring a snapshot.');
-			return;
-		}
-		setRestoringCommitId(commit.id);
-		setRestoreError('');
-		try {
-			await performRestore(commit, version.current);
-		} catch (submitError) {
-			const errorCode = submitError.body?.error?.code;
-			setRestoreError(submitError.message);
-			if (errorCode === 'RESTORE_DIRTY_DRAFT') {
-				setHasUncommittedChanges(true);
-				setRestoreBlockedDirty(true);
-			} else if (submitError.status === 409 && (errorCode === 'VERSION_CONFLICT' || errorCode === 'BRANCH_HEAD_CONFLICT')) {
-				setRestoreCandidate(null);
-				setError(submitError.message);
-				await openConflictFromServer(
-					submitError.body?.error?.latestDocument ?? submitError.body?.error?.latestBranch,
-				);
-			}
-		} finally {
-			setRestoringCommitId(null);
-		}
-	}
-
 	async function useServerVersion() {
 		const latest = conflict?.latestDocument;
 		if (!latest) return;
@@ -775,15 +592,13 @@ export default function DocumentPage() {
 			topBarActions={
 				document && (
 					<>
-						<button
+						<ActionIconButton
+							icon="changes"
 							className="button-secondary"
-							type="button"
+							label="Review changes since last commit"
 							disabled={dirty || saveState === 'saving' || saveState === 'loading'}
-							title="Review changes since last commit"
 							onClick={() => void openChangesDialog()}
-						>
-							Changes
-						</button>
+						/>
 						<details className="topbar-download-menu">
 							<summary aria-label="Download document" title="Download document">
 								<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -802,14 +617,13 @@ export default function DocumentPage() {
 								}}>Save as PDF</button>
 							</div>
 						</details>
-						<button
-							type="button"
-							disabled={committing || dirty || saveState !== 'saved' || Boolean(conflict)}
+						<ActionIconButton
+							icon="save"
+							label="Commit saved draft"
 							title="Commit saved draft (Ctrl/⌘+Enter)"
+							disabled={committing || dirty || saveState !== 'saved' || Boolean(conflict)}
 							onClick={() => { setCommitError(''); setCommitDialogOpen(true); }}
-						>
-							Commit
-						</button>
+						/>
 					</>
 				)
 			}
@@ -834,26 +648,15 @@ export default function DocumentPage() {
 								/>
 							</div>
 							<div className="actions-row">
-								<button
-									ref={historyToggleRef}
-									className="editor-history-trigger button-secondary"
-									type="button"
-									aria-expanded={historyPanelOpen}
-									aria-controls="document-history-panel"
-									onClick={() => setHistoryPanelOpen(true)}
-								>
-									History <span className="sidebar-badge">{commits.length}</span>
-								</button>
 								{(dirty || saveState === 'failed') && (
-									<button
+									<ActionIconButton
+										icon="save"
 										className="btn-flat btn-flat--accent"
-										type="button"
+										label={saveState === 'failed' ? 'Retry saving draft' : 'Save draft now'}
 										onClick={() => void saveDocument()}
 										disabled={saveState === 'saving' || Boolean(conflict)}
 										title="Save draft (Ctrl/⌘+S)"
-									>
-										{saveState === 'failed' ? 'Retry save' : 'Save now'}
-									</button>
+									/>
 								)}
 								<div className="editor-settings" ref={editorSettingsRef}>
 									<button
@@ -899,9 +702,10 @@ export default function DocumentPage() {
 							</div>
 						</div>
 
-						{(error || storageWarning || settingsWarning || conflict) && (
+						{(error || historyError || storageWarning || settingsWarning || conflict) && (
 							<div className="editor-alerts">
 								{error && <p className="error" role="alert">{error}</p>}
+								{historyError && <p className="error" role="alert">{historyError}</p>}
 								{storageWarning && <p className="warning" role="status">{storageWarning}</p>}
 								{settingsWarning && <p className="warning" role="status">{settingsWarning}</p>}
 								{conflict && (
@@ -932,64 +736,6 @@ export default function DocumentPage() {
 						</div>
 					</main>
 
-					<button
-						className={`history-panel-backdrop${historyPanelOpen ? ' is-open' : ''}`}
-						type="button"
-						tabIndex={-1}
-						aria-label="Close commit history"
-						onClick={() => setHistoryPanelOpen(false)}
-					/>
-					<aside
-						id="document-history-panel"
-						className={`history-panel${historyPanelOpen ? ' is-open' : ''}`}
-						aria-label="Commit history"
-					>
-						<div className="history-panel-header">
-							<span className="history-panel-title">History · {commits.length}</span>
-							<button
-								ref={historyCloseRef}
-								className="editor-history-close button-secondary"
-								type="button"
-								onClick={() => setHistoryPanelOpen(false)}
-							>
-								Close
-							</button>
-							<Link className="btn-flat" to={`${docBase}/history${branchQuery}`}>Full view</Link>
-						</div>
-						{historyError && <div style={{ padding: 12 }}><p className="error" role="alert">{historyError}</p></div>}
-						{historyLoading ? (
-							<p className="muted" style={{ padding: 16 }}>Loading history…</p>
-						) : commits.length === 0 ? (
-							<p className="muted" style={{ padding: 16 }}>No commits yet. Click Commit to save your first version.</p>
-						) : (
-							<ul className="side-commit-list">
-								{commits.map((commit, index) => (
-									<li className={`side-commit-item${index === 0 ? ' is-head' : ''}`} key={commit.id}>
-										<div className="side-commit-msg">{commit.message}</div>
-										<div className="side-commit-meta">
-											{index === 0 && <span className="tag-head">HEAD</span>}
-											{commit.isInherited && <span className="tag-inherited">from {commit.branchName}</span>}
-											<span>{formatRelativeTime(commit.createdAt)}</span>
-										</div>
-										<div className="side-commit-actions">
-											<button className="btn-flat" type="button" onClick={() => void inspectCommit(commit.id)}>
-												Inspect
-											</button>
-											<button
-												className="btn-flat"
-												type="button"
-												onClick={() => void previewRestore(commit)}
-												disabled={dirty || saveState !== 'saved' || Boolean(conflict) || restoringCommitId !== null}
-											>
-												{restoringCommitId === commit.id ? 'Restoring…' : 'Restore'}
-											</button>
-										</div>
-									</li>
-								))}
-							</ul>
-						)}
-						{snapshotLoading && <p className="muted" style={{ padding: '0 16px 12px' }}>Loading snapshot…</p>}
-					</aside>
 				</div>
 			)}
 
@@ -1075,71 +821,6 @@ export default function DocumentPage() {
 			</Dialog>
 
 			<Dialog
-				open={Boolean(selectedCommit)}
-				title={selectedCommit?.message ?? 'Snapshot'}
-				titleId="inspect-snapshot-title"
-				wide
-				onClose={() => setSelectedCommit(null)}
-				footer={
-					selectedCommit && (
-						<>
-							<button className="button-secondary" type="button" onClick={() => setSelectedCommit(null)}>Close</button>
-							<button
-								type="button"
-								disabled={dirty || saveState !== 'saved' || Boolean(conflict) || restoringCommitId !== null}
-								onClick={() => {
-									const target = selectedCommit;
-									setSelectedCommit(null);
-									setRestoreCommitMessage('Save changes before restore');
-									setRestoreBlockedDirty(hasUncommittedChanges);
-									setRestoreError('');
-									setRestoreCandidate(target);
-								}}
-							>
-								Restore this version
-							</button>
-						</>
-					)
-				}
-			>
-				{selectedCommit && (
-					<>
-						<div className="commit-meta">
-							<span>{selectedCommit.authorName}</span>
-							<span>·</span>
-							<span>{new Date(selectedCommit.createdAt).toLocaleString()}</span>
-						</div>
-						<pre style={{
-							margin: 0,
-							padding: 14,
-							background: 'var(--bg-editor)',
-							border: '1px solid var(--border)',
-							whiteSpace: 'pre-wrap',
-							wordBreak: 'break-word',
-							maxHeight: '55vh',
-							overflow: 'auto',
-							fontSize: '0.86rem',
-							lineHeight: 1.65,
-						}}>{selectedCommit.content}</pre>
-					</>
-				)}
-			</Dialog>
-
-			<RestoreDialog
-				commit={restoreCandidate}
-				branchName={branchName}
-				currentContent={document?.content ?? ''}
-				isDirtyDraft={restoreBlockedDirty || hasUncommittedChanges}
-				commitMessage={restoreCommitMessage}
-				onCommitMessageChange={setRestoreCommitMessage}
-				restoring={restoringCommitId !== null}
-				error={restoreError}
-				onClose={() => setRestoreCandidate(null)}
-				onRestore={() => void restoreSnapshot()}
-				onCommitThenRestore={() => void commitThenRestore()}
-			/>
-
-			<Dialog
 				open={deleteOpen}
 				title={`Delete “${document?.name ?? ''}”?`}
 				titleId="delete-document-title"
@@ -1147,9 +828,7 @@ export default function DocumentPage() {
 				footer={
 					<>
 						<button className="button-secondary" type="button" onClick={() => setDeleteOpen(false)} disabled={deleting}>Cancel</button>
-						<button className="button-danger" type="button" onClick={() => void confirmDeleteDocument()} disabled={deleting}>
-							{deleting ? 'Deleting…' : 'Delete document'}
-						</button>
+						<ActionIconButton icon="delete" label={deleting ? 'Deleting document' : 'Delete document'} className="button-danger" onClick={() => void confirmDeleteDocument()} disabled={deleting} />
 					</>
 				}
 			>

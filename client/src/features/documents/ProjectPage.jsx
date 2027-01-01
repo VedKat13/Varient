@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import AppShell from '../../components/layout/AppShell.jsx';
 import Dialog from '../../components/ui/Dialog.jsx';
+import ActionIconButton from '../../components/ui/ActionIconButton.jsx';
 import { downloadBlob, downloadMarkdown } from '../../lib/download.js';
 import { formatRelativeTime } from '../../lib/formatTime.js';
 import { createZip } from '../../lib/zip.js';
@@ -265,14 +266,7 @@ export default function ProjectPage() {
 								<h1>{project?.name}</h1>
 								{project?.description && <p>{project.description}</p>}
 							</div>
-							<button
-								className="btn-flat btn-flat--danger"
-								type="button"
-								onClick={() => setDeleteProjectOpen(true)}
-								disabled={deletingProject}
-							>
-								Delete project
-							</button>
+							<ActionIconButton icon="delete" label={`Delete project ${project.name}`} className="btn-flat btn-flat--danger" onClick={() => setDeleteProjectOpen(true)} disabled={deletingProject} />
 						</div>
 
 						{error && <p className="error" role="alert">{error}</p>}
@@ -329,45 +323,16 @@ export default function ProjectPage() {
 													<strong>{document.name}</strong>
 													<span className="muted">Updated {formatRelativeTime(document.updatedAt)}</span>
 												</Link>
-												<details className="document-actions-menu">
-													<summary aria-label={`Actions for ${document.name}`}>Actions</summary>
-													<div className="document-actions-options">
-														<button
-															className="btn-flat"
-															type="button"
-															onClick={() => {
-																setDocumentRename(document.name);
-																setEditingDocumentId(document.id);
-																setError('');
-															}}
-														>
-															Rename
-														</button>
-														<button
-															className="btn-flat"
-															type="button"
-															onClick={() => void duplicateDocument(document)}
-															disabled={documentActionId !== null}
-														>
-															Duplicate
-														</button>
-														<button
-															className="btn-flat"
-															type="button"
-															onClick={() => downloadMarkdown(document.name, document.content)}
-														>
-															Download Markdown
-														</button>
-														<button
-															className="btn-flat btn-flat--danger"
-															type="button"
-															onClick={() => setDeleteDocCandidate(document)}
-															disabled={documentActionId !== null}
-														>
-															Delete
-														</button>
-													</div>
-												</details>
+												<div className="document-card-actions" role="group" aria-label={`Actions for ${document.name}`}>
+													<ActionIconButton icon="edit" className="btn-flat" label={`Rename ${document.name}`} onClick={() => {
+														setDocumentRename(document.name);
+														setEditingDocumentId(document.id);
+														setError('');
+													}} />
+													<ActionIconButton icon="duplicate" className="btn-flat" label={`Duplicate ${document.name}`} onClick={() => void duplicateDocument(document)} disabled={documentActionId !== null} />
+													<ActionIconButton icon="download" className="btn-flat" label={`Download ${document.name} as Markdown`} onClick={() => downloadMarkdown(document.name, document.content)} />
+													<ActionIconButton icon="delete" className="btn-flat btn-flat--danger" label={`Delete ${document.name}`} onClick={() => setDeleteDocCandidate(document)} disabled={documentActionId !== null} />
+												</div>
 											</div>
 											{editingDocumentId === document.id && (
 												<form className="inline-edit-form" onSubmit={(event) => void renameDocument(event, document)}>
@@ -375,9 +340,7 @@ export default function ProjectPage() {
 														Document name
 														<input value={documentRename} onChange={(event) => setDocumentRename(event.target.value)} required maxLength={100} autoFocus />
 													</label>
-													<button type="submit" disabled={documentActionId === document.id}>
-														{documentActionId === document.id ? 'Saving…' : 'Save name'}
-													</button>
+													<ActionIconButton icon="save" label={documentActionId === document.id ? 'Saving document name' : 'Save document name'} type="submit" disabled={documentActionId === document.id} />
 													<button className="button-secondary" type="button" onClick={() => setEditingDocumentId(null)} disabled={documentActionId === document.id}>
 														Cancel
 													</button>
@@ -423,9 +386,7 @@ export default function ProjectPage() {
 				footer={
 					<>
 						<button className="button-secondary" type="button" onClick={() => setEditingProject(false)} disabled={savingProject}>Cancel</button>
-						<button type="submit" form="edit-project-form" disabled={savingProject || !projectName.trim()}>
-							{savingProject ? 'Saving…' : 'Save project'}
-						</button>
+						<ActionIconButton icon="save" label={savingProject ? 'Saving project' : 'Save project'} type="submit" form="edit-project-form" disabled={savingProject || !projectName.trim()} />
 					</>
 				}
 			>
@@ -449,9 +410,7 @@ export default function ProjectPage() {
 				footer={
 					<>
 						<button className="button-secondary" type="button" onClick={() => setDeleteDocCandidate(null)} disabled={documentActionId !== null}>Cancel</button>
-						<button className="button-danger" type="button" onClick={() => void confirmDeleteDocument()} disabled={documentActionId !== null}>
-							{documentActionId !== null ? 'Deleting…' : 'Delete document'}
-						</button>
+						<ActionIconButton icon="delete" label={documentActionId !== null ? 'Deleting document' : 'Delete document'} className="button-danger" onClick={() => void confirmDeleteDocument()} disabled={documentActionId !== null} />
 					</>
 				}
 			>
@@ -466,9 +425,7 @@ export default function ProjectPage() {
 				footer={
 					<>
 						<button className="button-secondary" type="button" onClick={() => setDeleteProjectOpen(false)} disabled={deletingProject}>Cancel</button>
-						<button className="button-danger" type="button" onClick={() => void confirmDeleteProject()} disabled={deletingProject}>
-							{deletingProject ? 'Moving…' : 'Move to trash'}
-						</button>
+						<ActionIconButton icon="trash" label={deletingProject ? 'Moving project to trash' : 'Move project to trash'} className="button-danger" onClick={() => void confirmDeleteProject()} disabled={deletingProject} />
 					</>
 				}
 			>

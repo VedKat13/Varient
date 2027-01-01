@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import AppShell from '../../components/layout/AppShell.jsx';
+import ActionIconButton from '../../components/ui/ActionIconButton.jsx';
 import BranchMenu from '../../components/ui/BranchMenu.jsx';
 import CopyHashButton from '../../components/ui/CopyHashButton.jsx';
 import Dialog from '../../components/ui/Dialog.jsx';
@@ -306,37 +307,31 @@ export default function BranchesPage() {
 															autoFocus
 														/>
 													</label>
-													<button type="submit" disabled={savingBranchId === branch.id}>
-														{savingBranchId === branch.id ? 'Saving…' : 'Save name'}
-													</button>
+													<ActionIconButton icon="save" label={savingBranchId === branch.id ? 'Saving branch name' : `Save branch name ${branchRenameName}`} type="submit" disabled={savingBranchId === branch.id} />
 													<button className="button-secondary" type="button" onClick={() => setEditingBranchId(null)} disabled={savingBranchId === branch.id}>
 														Cancel
 													</button>
 												</form>
 											) : (
 												<>
-													<button
+													<ActionIconButton
+														icon="edit"
 														className="btn-flat"
-														type="button"
+														label={`Rename branch ${branch.name}`}
 														onClick={() => {
 															setBranchRenameName(branch.name);
 															setEditingBranchId(branch.id);
 															setError('');
 														}}
-													>
-														Rename
-													</button>
-										<button className="btn-flat" type="button" onClick={() => void archiveBranch(branch)} disabled={archivingBranchId === branch.id}>
-											{archivingBranchId === branch.id ? 'Archiving…' : 'Archive branch'}
-										</button>
-													<button
+													/>
+													<ActionIconButton icon="archive" className="btn-flat" label={archivingBranchId === branch.id ? `Archiving branch ${branch.name}` : `Archive branch ${branch.name}`} onClick={() => void archiveBranch(branch)} disabled={archivingBranchId === branch.id} />
+													<ActionIconButton
+														icon="delete"
 														className="btn-flat btn-flat--danger"
-														type="button"
+														label={deletingBranchId === branch.id ? `Deleting branch ${branch.name}` : `Delete branch ${branch.name}`}
 														onClick={() => requestDeleteBranch(branch)}
 														disabled={deletingBranchId === branch.id}
-													>
-														{deletingBranchId === branch.id ? 'Deleting…' : 'Delete branch'}
-													</button>
+													/>
 												</>
 											)}
 										</div>
@@ -354,9 +349,7 @@ export default function BranchesPage() {
 									<article className="panel branch-card" key={branch.id}>
 										<div className="branch-card-heading">
 											<strong>{branch.name}</strong>
-											<button className="button-secondary" type="button" onClick={() => void restoreArchivedBranch(branch)} disabled={archivingBranchId === branch.id}>
-												{archivingBranchId === branch.id ? 'Restoring…' : 'Restore branch'}
-											</button>
+											<ActionIconButton icon="restore" label={archivingBranchId === branch.id ? `Restoring branch ${branch.name}` : `Restore branch ${branch.name}`} className="button-secondary" onClick={() => void restoreArchivedBranch(branch)} disabled={archivingBranchId === branch.id} />
 										</div>
 									</article>
 								))}
@@ -422,13 +415,17 @@ export default function BranchesPage() {
 							<button className="button-secondary" type="button" onClick={() => setDeleteCandidate(null)} disabled={deletingBranchId !== null}>
 								Cancel
 							</button>
-							<button className="button-danger" type="button" onClick={() => void confirmDeleteBranch()} disabled={deletingBranchId !== null}>
-								{deletingBranchId === deleteCandidate.branch.id
-									? 'Deleting…'
+							<ActionIconButton
+								icon="delete"
+								className="button-danger"
+								label={deletingBranchId === deleteCandidate.branch.id
+									? `Deleting branch ${deleteCandidate.branch.name}`
 									: deleteCandidate.unmergedCommits.length > 0
-										? 'Delete unmerged branch'
-										: 'Delete branch'}
-							</button>
+										? `Delete unmerged branch ${deleteCandidate.branch.name}`
+										: `Delete branch ${deleteCandidate.branch.name}`}
+								onClick={() => void confirmDeleteBranch()}
+								disabled={deletingBranchId !== null}
+							/>
 						</>
 					)
 				}

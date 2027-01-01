@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import AppShell from '../../components/layout/AppShell.jsx';
+import ActionIconButton from '../../components/ui/ActionIconButton.jsx';
 import DocumentBranchStory from '../../components/DocumentBranchStory.jsx';
 import CatchPanel from './CatchPanel.jsx';
 import Dialog from '../../components/ui/Dialog.jsx';
@@ -111,18 +112,13 @@ export default function ProjectsPage() {
 		<AppShell
 			breadcrumbs={[{ label: 'Dashboard' }]}
 			sidebarActions={(
-				<button
+				<ActionIconButton
+					icon={showTrash ? 'back' : 'trash'}
 					className={`sidebar-rail-button${showTrash ? ' is-active' : ''}`}
-					type="button"
+					label={showTrash ? 'Return to projects' : 'Open trash'}
 					onClick={() => void toggleTrash()}
-					aria-label={showTrash ? 'Return to projects' : 'Open trash'}
 					aria-pressed={showTrash}
-				>
-					<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
-						<path d="M4 7h16M9 7V4h6v3m3 0-.8 13H6.8L6 7m4 4v5m4-5v5" strokeLinecap="round" strokeLinejoin="round" />
-					</svg>
-					<span>{showTrash ? 'Projects' : 'Trash'}</span>
-				</button>
+				/>
 			)}
 			topBarActions={
 				<button type="button" onClick={openCreateDialog}>
@@ -177,15 +173,12 @@ export default function ProjectsPage() {
 											{showTrash && (
 												<>
 													<span className="muted">Scheduled for permanent deletion {new Date(project.deleteAt).toLocaleDateString()}</span>
-													<button type="button" className="button-secondary" onClick={() => void restoreProject(project)} disabled={restoringProjectId === project.id || deletingForever}>
-														{restoringProjectId === project.id ? 'Restoring…' : 'Restore'}
-													</button>
-													<button type="button" className="button-danger" onClick={() => {
+													<ActionIconButton icon="restore" label={restoringProjectId === project.id ? `Restoring ${project.name}` : `Restore ${project.name}`} className="button-secondary" onClick={() => void restoreProject(project)} disabled={restoringProjectId === project.id || deletingForever} />
+													<ActionIconButton icon="delete" label={`Delete ${project.name} forever`} className="button-danger" onClick={() => {
 														setDeleteForeverError('');
 														setProjectToDeleteForever(project);
 													}} disabled={deletingForever || restoringProjectId === project.id}>
-														Delete forever
-													</button>
+													</ActionIconButton>
 												</>
 											)}
 										</div>
@@ -252,14 +245,7 @@ export default function ProjectsPage() {
 						>
 							Cancel
 						</button>
-						<button
-							className="button-danger"
-							type="button"
-							onClick={() => void deleteProjectForever()}
-							disabled={deletingForever}
-						>
-							{deletingForever ? 'Deleting…' : 'Delete forever'}
-						</button>
+						<ActionIconButton icon="delete" label={deletingForever ? 'Deleting project forever' : `Delete ${projectToDeleteForever?.name ?? 'project'} forever`} className="button-danger" onClick={() => void deleteProjectForever()} disabled={deletingForever} />
 					</>
 				}
 			>

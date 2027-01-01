@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import ActionIconButton from '../../components/ui/ActionIconButton.jsx';
 import { apiRequest } from '../../services/api.js';
 import { formatCatchCountdown, splitCatchLinks } from '../../lib/catchFormatting.js';
 
@@ -184,19 +185,15 @@ export default function CatchPanel() {
 					<p id="catch-compose-help" className="muted">Enter saves · Shift+Enter adds a line</p>
 					<span id="catch-character-count" className={tooLong ? 'error catch-character-count' : 'muted catch-character-count'}>{characterCount.toLocaleString()} / 10,000</span>
 					<div className="catch-actions">
-						<button className="button-secondary" type="button" onClick={() => void pasteFromClipboard()} disabled={pasting || saving}>
-							{pasting ? 'Pasting…' : 'Paste'}
-						</button>
-						<button type="submit" disabled={saving || !draft.length || tooLong || activeItems.length >= 20}>
-							{saving ? 'Saving…' : sharePending ? 'Confirm and save' : 'Save'}
-						</button>
+						<ActionIconButton icon="paste" label={pasting ? 'Pasting from clipboard' : 'Paste from clipboard'} className="button-secondary" onClick={() => void pasteFromClipboard()} disabled={pasting || saving} />
+						<ActionIconButton icon="save" label={saving ? 'Saving catch item' : sharePending ? 'Confirm and save shared content' : 'Save catch item'} type="submit" disabled={saving || !draft.length || tooLong || activeItems.length >= 20} />
 					</div>
 				</div>
 			</form>
 			{sharePending && (
 				<div className="catch-share-confirm" role="status">
 					<p>Shared content is ready. Review it above, then confirm to save it to Catch.</p>
-					<button className="button-secondary" type="button" onClick={discardSharedContent}>Discard shared content</button>
+					<ActionIconButton icon="delete" label="Discard shared content" className="button-secondary" onClick={discardSharedContent} />
 				</div>
 			)}
 			{error && <p className="error catch-feedback" role="alert">{error}</p>}
@@ -217,10 +214,8 @@ export default function CatchPanel() {
 							<div className="catch-item-footer">
 								<time dateTime={item.expiresAt} className="catch-countdown">Expires in {formatCatchCountdown(item.expiresAt, now)}</time>
 								<div className="catch-actions">
-									<button className="button-secondary" type="button" onClick={() => void copyItem(item)}>{copiedId === item.id ? 'Copied' : 'Copy'}</button>
-									<button className="button-danger" type="button" onClick={() => void deleteItem(item)} disabled={deletingId === item.id}>
-										{deletingId === item.id ? 'Deleting…' : 'Delete'}
-									</button>
+									<ActionIconButton icon="copy" label={copiedId === item.id ? 'Catch item copied' : 'Copy catch item'} className="button-secondary" onClick={() => void copyItem(item)} />
+									<ActionIconButton icon="delete" label={deletingId === item.id ? 'Deleting catch item' : 'Delete catch item'} className="button-danger" onClick={() => void deleteItem(item)} disabled={deletingId === item.id} />
 								</div>
 							</div>
 						</li>

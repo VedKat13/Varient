@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import ActionIconButton from './ActionIconButton.jsx';
 
 export default function CopyHashButton({ hash, label = 'Copy' }) {
 	const [copied, setCopied] = useState(false);
@@ -22,14 +23,12 @@ export default function CopyHashButton({ hash, label = 'Copy' }) {
 
 	return (
 		<span className="copy-hash-control">
-			<button
+			<ActionIconButton
+				icon="copy"
 				className="btn-flat"
-				type="button"
+				label={copied ? 'Commit hash copied' : `${label} commit hash ${hash.trim()}`}
 				onClick={() => void copyHash()}
-				aria-label={`Copy commit hash ${hash.trim()}`}
-			>
-				{copied ? 'Copied' : label}
-			</button>
+			/>
 			{error && <span className="copy-hash-error" role="alert">{error}</span>}
 		</span>
 	);
