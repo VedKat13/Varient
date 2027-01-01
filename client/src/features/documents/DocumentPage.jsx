@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { useBlocker, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import AppShell from '../../components/layout/AppShell.jsx';
-import ActionIconButton from '../../components/ui/ActionIconButton.jsx';
+import ActionIconButton, { ActionIcon } from '../../components/ui/ActionIconButton.jsx';
 import BranchMenu from '../../components/ui/BranchMenu.jsx';
 import Dialog from '../../components/ui/Dialog.jsx';
 import CommitDiffViewer from '../versions/CommitDiffViewer.jsx';
@@ -34,6 +34,7 @@ export default function DocumentPage() {
 	const [content, setContent] = useState('');
 	const [autosaveEnabled, setAutosaveEnabled] = useState(false);
 	const [settingsOpen, setSettingsOpen] = useState(false);
+	const [focusMode, setFocusMode] = useState(false);
 	const [savedSnapshot, setSavedSnapshot] = useState(null);
 	const [conflict, setConflict] = useState(null);
 	const [error, setError] = useState('');
@@ -85,6 +86,15 @@ export default function DocumentPage() {
 			window.removeEventListener('scroll', placePanel, true);
 		};
 	}, [settingsOpen]);
+
+	useEffect(() => {
+		if (!focusMode) return undefined;
+		function exitFocusMode(event) {
+			if (event.key === 'Escape') setFocusMode(false);
+		}
+		window.addEventListener('keydown', exitFocusMode);
+		return () => window.removeEventListener('keydown', exitFocusMode);
+	}, [focusMode]);
 
 	useEffect(() => {
 		if (!settingsOpen) return undefined;
@@ -595,6 +605,7 @@ export default function DocumentPage() {
 	return (
 		<AppShell
 			solidBackground
+			focusMode={focusMode}
 			projectId={projectId}
 			documentId={documentId}
 			branchName={branchName}
@@ -635,10 +646,7 @@ export default function DocumentPage() {
 							aria-controls="editor-settings-panel"
 							title="Editor menu"
 						>
-							<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-								<path d="M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7Z" />
-								<path d="m19.4 13.5 1.1.9-1.4 2.4-1.4-.5a7.9 7.9 0 0 1-1.5.9l-.3 1.5h-2.8l-.4-1.5a7.9 7.9 0 0 1-1.6-.9l-1.4.5-1.4-2.4 1.1-.9a7.4 7.4 0 0 1 0-1.8l-1.1-.9 1.4-2.4 1.4.5a7.9 7.9 0 0 1 1.6-.9l.4-1.5h2.8l.3 1.5a7.9 7.9 0 0 1 1.5.9l1.4-.5 1.4 2.4-1.1.9a7.4 7.4 0 0 1 0 1.8Z" />
-							</svg>
+							<ActionIcon icon="settings" />
 						</summary>
 						<div className="editor-settings-panel" id="editor-settings-panel" aria-label="Editor actions">
 							<p className="editor-settings-heading">Editor settings</p>
@@ -731,29 +739,37 @@ export default function DocumentPage() {
 				<div className="editor-workspace">
 					<main className="editor-pane">
 						<div className="editor-meta-strip">
-							<input
-								className="editor-name-input"
-								aria-label="Document title"
-								title={name}
-								value={name}
-								onChange={(event) => changeDraft({ name: event.target.value })}
-								required
-								maxLength={100}
-								disabled={editorLocked}
-							/>
-							<div className="editor-title-actions">
-								<span className={`editor-save-status editor-save-status--${conflict ? 'conflict' : saveState}`} role="status" aria-live="polite">
-									{saveState === 'saving' && <span className="editor-save-spinner" aria-hidden="true" />}
-									{saveStatus}
-								</span>
-								<ActionIconButton
-									icon="save"
-									className="btn-flat editor-save-button"
-									label={saveState === 'failed' ? 'Retry saving draft' : 'Save draft'}
-									onClick={() => void saveDocument()}
-									disabled={!dirty || saveState === 'saving' || Boolean(conflict)}
-									title="Save draft (Ctrl/⌘+S)"
+							<div className="editor-meta-inner">
+								<input
+									className="editor-name-input"
+									aria-label="Document title"
+									title={name}
+									value={name}
+									onChange={(event) => changeDraft({ name: event.target.value })}
+									required
+									maxLength={100}
+									disabled={editorLocked}
 								/>
+								<div className="editor-title-actions">
+									<ActionIconButton
+										icon={focusMode ? 'fullscreenExit' : 'fullscreen'}
+										className="btn-flat editor-focus-button"
+										label={focusMode ? 'Exit focus mode' : 'Enter focus mode'}
+										onClick={() => setFocusMode((enabled) => !enabled)}
+									/>
+									<span className={`editor-save-status editor-save-status--${conflict ? 'conflict' : saveState}`} role="status" aria-live="polite">
+										{saveState === 'saving' && <span className="editor-save-spinner" aria-hidden="true" />}
+										{saveStatus}
+									</span>
+									<ActionIconButton
+										icon="save"
+										className="btn-flat editor-save-button"
+										label={saveState === 'failed' ? 'Retry saving draft' : 'Save draft'}
+										onClick={() => void saveDocument()}
+										disabled={!dirty || saveState === 'saving' || Boolean(conflict)}
+										title="Save draft (Ctrl/⌘+S)"
+									/>
+								</div>
 							</div>
 						</div>
 

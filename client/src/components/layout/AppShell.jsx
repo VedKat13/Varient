@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
-import { Link, NavLink, useNavigate } from 'react-router-dom';
+import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { useSupabaseSession } from '../../hooks/useSupabaseSession.js';
 import { supabase } from '../../lib/supabase.js';
 import { apiRequest } from '../../services/api.js';
+import { ActionIcon } from '../ui/ActionIconButton.jsx';
 import TopBar from './TopBar.jsx';
 import PwaInstallInstructions from './PwaInstallControl.jsx';
 
@@ -16,12 +17,15 @@ export default function AppShell({
 	topBarActions = null,
 	topBarStatus = null,
 	topBarStatusLabel = '',
-	sidebarActions = null,
 	solidBackground = false,
+	focusMode = false,
 	children,
 }) {
 	const { session } = useSupabaseSession();
 	const navigate = useNavigate();
+	const location = useLocation();
+	const showTrash = location.pathname === '/projects'
+		&& new URLSearchParams(location.search).get('view') === 'trash';
 	const [projects, setProjects] = useState([]);
 	const [sidebarOpen, setSidebarOpen] = useState(false);
 	const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -114,7 +118,7 @@ export default function AppShell({
 		: '';
 
 	return (
-		<div className={`app-shell${sidebarOpen ? ' sidebar-open' : ''}${sidebarCollapsed ? ' sidebar-collapsed' : ''}`}>
+		<div className={`app-shell${sidebarOpen ? ' sidebar-open' : ''}${sidebarCollapsed ? ' sidebar-collapsed' : ''}${solidBackground ? ' app-shell--editor' : ''}${focusMode ? ' app-shell--focus-mode' : ''}`}>
 			<div className="sidebar-backdrop" onClick={() => setSidebarOpen(false)} aria-hidden="true" />
 			<aside className="app-sidebar" aria-label="Workspace navigation">
 				<div className="sidebar-brand">
@@ -135,15 +139,42 @@ export default function AppShell({
 						</svg>
 					</button>
 					<button
-						className="btn-flat sidebar-close"
+						className="btn-flat sidebar-toggle sidebar-close"
 						type="button"
 						onClick={() => setSidebarOpen(false)}
-						aria-label="Close navigation menu"
+						aria-label="Collapse sidebar"
+						title="Collapse sidebar"
 					>
-						Close
+						<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+							<rect x="3.5" y="4" width="17" height="16" rx="2" />
+							<path d="M9 4v16m4-11 2.5 3L13 15" strokeLinecap="round" strokeLinejoin="round" />
+						</svg>
 					</button>
 				</div>
-				{sidebarActions && <div className="sidebar-rail-actions">{sidebarActions}</div>}
+				<nav className="sidebar-rail-actions" aria-label="Project tools">
+					<Link
+						className={`sidebar-trash-button${showTrash ? ' is-active' : ''}`}
+						to={showTrash ? '/projects' : '/projects?view=trash'}
+						aria-label={showTrash ? 'Return to projects' : 'Open Trash'}
+						title={showTrash ? 'Return to projects' : 'Open Trash'}
+						onClick={() => setSidebarOpen(false)}
+					>
+						<ActionIcon icon={showTrash ? 'back' : 'trash'} />
+						<span>{showTrash ? 'Back to projects' : 'Trash'}</span>
+					</Link>
+				</nav>
+				<nav className="sidebar-help-links" aria-label="Help">
+					<NavLink
+						to="/help"
+						className={({ isActive }) => `sidebar-help-link${isActive ? ' is-active' : ''}`}
+						aria-label="How to use"
+						title="How to use"
+						onClick={() => setSidebarOpen(false)}
+					>
+						<ActionIcon icon="help" />
+						<span>How to use</span>
+					</NavLink>
+				</nav>
 
 				{docBase && (
 					<nav className="sidebar-section" aria-label="Document sections">

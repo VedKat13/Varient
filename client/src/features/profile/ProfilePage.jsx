@@ -385,13 +385,13 @@ export default function ProfilePage() {
 										</label>
 										{saveError && <p className="error" role="alert">{saveError}</p>}
 										{saveStatus && <p id="profile-save-status" className="muted" role="status">{saveStatus}</p>}
-										<ActionIconButton
-											icon="save"
-											className="profile-save-button"
-											label={saving ? 'Saving profile' : 'Save profile changes'}
+										<button
+											className="button-secondary profile-save-button"
 											type="submit"
 											disabled={saving || !name.trim() || name.trim() === savedName}
-										/>
+										>
+											{saving ? 'Saving…' : 'Save changes'}
+										</button>
 									</form>
 								</section>
 
@@ -453,7 +453,7 @@ export default function ProfilePage() {
 								</section>
 
 								<section className="section profile-danger-zone" aria-labelledby="profile-danger-title">
-									<div className="section-heading"><h2 id="profile-danger-title">Danger zone</h2></div>
+									<div className="section-heading"><h2 id="profile-danger-title">Danger Zone</h2></div>
 									<div className="profile-danger-action">
 										<div>
 											<h3>Export my data</h3>

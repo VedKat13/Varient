@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import AppShell from '../../components/layout/AppShell.jsx';
 import Dialog from '../../components/ui/Dialog.jsx';
-import ActionIconButton from '../../components/ui/ActionIconButton.jsx';
+import ActionIconButton, { ActionIcon } from '../../components/ui/ActionIconButton.jsx';
 import { downloadBlob, downloadMarkdown } from '../../lib/download.js';
 import { formatRelativeTime } from '../../lib/formatTime.js';
 import { createZip } from '../../lib/zip.js';
@@ -229,10 +229,7 @@ export default function ProjectPage() {
 					<>
 						<details className="project-settings-menu">
 							<summary aria-label="Project settings" title="Project settings">
-								<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
-									<path d="M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7Z" />
-									<path d="m19.4 13.5 1.1.9-1.4 2.4-1.4-.5a7.9 7.9 0 0 1-1.5.9l-.3 1.5h-2.8l-.4-1.5a7.9 7.9 0 0 1-1.6-.9l-1.4.5-1.4-2.4 1.1-.9a7.4 7.4 0 0 1 0-1.8l-1.1-.9 1.4-2.4 1.4.5a7.9 7.9 0 0 1 1.6-.9l.4-1.5h2.8l.3 1.5a7.9 7.9 0 0 1 1.5.9l1.4-.5 1.4 2.4-1.1.9a7.4 7.4 0 0 1 0 1.8Z" />
-								</svg>
+								<ActionIcon icon="settings" />
 							</summary>
 							<div className="project-settings-options">
 								<button className="button-secondary" type="button" onClick={(event) => { event.currentTarget.closest('details').open = false; importInput.current?.click(); }} disabled={importing}>
@@ -244,6 +241,9 @@ export default function ProjectPage() {
 								</button>
 								<button className="button-secondary" type="button" onClick={(event) => { event.currentTarget.closest('details').open = false; startProjectEdit(); }}>
 									Edit project
+								</button>
+								<button className="project-settings-delete" type="button" onClick={(event) => { event.currentTarget.closest('details').open = false; setDeleteProjectOpen(true); }} disabled={deletingProject}>
+									Delete
 								</button>
 							</div>
 						</details>
@@ -266,7 +266,6 @@ export default function ProjectPage() {
 								<h1>{project?.name}</h1>
 								{project?.description && <p>{project.description}</p>}
 							</div>
-							<ActionIconButton icon="delete" label={`Delete project ${project.name}`} className="btn-flat btn-flat--danger" onClick={() => setDeleteProjectOpen(true)} disabled={deletingProject} />
 						</div>
 
 						{error && <p className="error" role="alert">{error}</p>}

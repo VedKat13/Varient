@@ -11,9 +11,11 @@ const pageTheme = EditorView.theme({
 	'.cm-scroller': { fontFamily: SANS, lineHeight: '1.6', overflow: 'auto' },
 	'.cm-content': {
 		width: '100%',
-		maxWidth: '708px',
+		maxWidth: 'var(--editor-content-width, 1000px)',
 		margin: '0 auto',
-		padding: '56px 24px 30vh',
+		padding: '32px 20px 30vh',
+		borderLeft: '1px solid var(--border)',
+		borderRight: '1px solid var(--border)',
 		caretColor: 'var(--text-primary)',
 	},
 	'.cm-line': { padding: '3px 2px' },

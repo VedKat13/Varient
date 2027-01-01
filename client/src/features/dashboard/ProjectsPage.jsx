@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import AppShell from '../../components/layout/AppShell.jsx';
-import ActionIconButton from '../../components/ui/ActionIconButton.jsx';
+import ActionIconButton, { ActionIcon } from '../../components/ui/ActionIconButton.jsx';
 import DocumentBranchStory from '../../components/DocumentBranchStory.jsx';
 import CatchPanel from './CatchPanel.jsx';
 import Dialog from '../../components/ui/Dialog.jsx';
@@ -11,13 +11,15 @@ import { apiRequest } from '../../services/api.js';
 export default function ProjectsPage() {
 	const [projects, setProjects] = useState([]);
 	const [trashedProjects, setTrashedProjects] = useState([]);
-	const [showTrash, setShowTrash] = useState(false);
+	const [searchParams, setSearchParams] = useSearchParams();
+	const showTrash = searchParams.get('view') === 'trash';
 	const [name, setName] = useState('');
 	const [description, setDescription] = useState('');
 	const [createOpen, setCreateOpen] = useState(false);
 	const [error, setError] = useState('');
 	const [createError, setCreateError] = useState('');
 	const [loading, setLoading] = useState(true);
+	const [trashLoading, setTrashLoading] = useState(false);
 	const [creating, setCreating] = useState(false);
 	const [restoringProjectId, setRestoringProjectId] = useState(null);
 	const [projectToDeleteForever, setProjectToDeleteForever] = useState(null);
@@ -40,18 +42,22 @@ export default function ProjectsPage() {
 		return () => { active = false; };
 	}, []);
 
-	async function toggleTrash() {
-		if (!showTrash && trashedProjects.length === 0) {
-			try {
-				const { projects: result } = await apiRequest('/api/v1/projects/trash');
-				setTrashedProjects(result);
-			} catch (loadError) {
-				setError(loadError.message);
-				return;
-			}
-		}
-		setShowTrash((current) => !current);
-	}
+	useEffect(() => {
+		if (!showTrash) return undefined;
+		let active = true;
+		setTrashLoading(true);
+		apiRequest('/api/v1/projects/trash')
+			.then(({ projects: result }) => {
+				if (active) setTrashedProjects(result);
+			})
+			.catch((loadError) => {
+				if (active) setError(loadError.message);
+			})
+			.finally(() => {
+				if (active) setTrashLoading(false);
+			});
+		return () => { active = false; };
+	}, [showTrash]);
 
 	async function restoreProject(project) {
 		setRestoringProjectId(project.id);
@@ -111,15 +117,6 @@ export default function ProjectsPage() {
 	return (
 		<AppShell
 			breadcrumbs={[{ label: 'Dashboard' }]}
-			sidebarActions={(
-				<ActionIconButton
-					icon={showTrash ? 'back' : 'trash'}
-					className={`sidebar-rail-button${showTrash ? ' is-active' : ''}`}
-					label={showTrash ? 'Return to projects' : 'Open trash'}
-					onClick={() => void toggleTrash()}
-					aria-pressed={showTrash}
-				/>
-			)}
 			topBarActions={
 				<button type="button" onClick={openCreateDialog}>
 					New project
@@ -143,10 +140,16 @@ export default function ProjectsPage() {
 							<h2>{showTrash ? 'Trash' : 'Projects'}</h2>
 							{!showTrash && <p>Organize Markdown documents and experiment across named branches.</p>}
 						</div>
+						{showTrash && (
+							<button className="button-secondary trash-back-button" type="button" onClick={() => setSearchParams({})}>
+								<ActionIcon icon="back" />
+								Back
+							</button>
+						)}
 						{!showTrash && <span className="hash-chip projects-count">{projects.length} project{projects.length === 1 ? '' : 's'}</span>}
 					</header>
 					<section className="section projects-card-content">
-						{loading ? (
+						{loading || (showTrash && trashLoading) ? (
 							<p className="muted">Loading projects…</p>
 						) : shownProjects.length === 0 ? (
 							<div className="empty-state">
