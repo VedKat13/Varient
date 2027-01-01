@@ -23,11 +23,11 @@ const extensions = [
 	UnderlineMarkdown,
 	Highlight,
 	Placeholder.configure({ placeholder: 'Type / for commands' }),
+	MediaBlock.extend({ addNodeView: () => ReactNodeViewRenderer(MediaBlockView) }),
 	Image.configure({ resize: { enabled: true, minWidth: 100, minHeight: 80, alwaysPreserveAspectRatio: true } }),
 	TableKit.configure({ table: { resizable: true } }),
 	TaskList,
 	TaskItem.configure({ nested: true }),
-	MediaBlock.extend({ addNodeView: () => ReactNodeViewRenderer(MediaBlockView) }),
 	CalloutBlock.extend({ addNodeView: () => ReactNodeViewRenderer(CalloutBlockView) }),
 	ToggleBlock.extend({ addNodeView: () => ReactNodeViewRenderer(ToggleBlockView) }),
 ];
@@ -61,6 +61,7 @@ export default function MarkdownEditor({ value, onChange, editable = true, owner
 	const mediaInputRef = useRef(null);
 	const pendingInsertPosition = useRef(null);
 	const slashMenuRef = useRef(null);
+	const blockMenuRef = useRef(null);
 	const slashCommandsRef = useRef([]);
 	const activeSlashIndexRef = useRef(0);
 	const [uploadProgress, setUploadProgress] = useState(null);
@@ -68,7 +69,8 @@ export default function MarkdownEditor({ value, onChange, editable = true, owner
 	const [slashMenu, setSlashMenu] = useState(null);
 	const [activeSlashIndex, setActiveSlashIndex] = useState(0);
 	const [blockTarget, setBlockTarget] = useState(null);
-	const [blockMenuOpen, setBlockMenuOpen] = useState(false);
+	const [blockMenuTarget, setBlockMenuTarget] = useState(null);
+	const [blockMenuPosition, setBlockMenuPosition] = useState({ left: 12, top: 12 });
 	const [turnIntoOpen, setTurnIntoOpen] = useState(false);
 
 	const updateSlashMenu = useCallback((currentEditor) => {
@@ -169,6 +171,22 @@ export default function MarkdownEditor({ value, onChange, editable = true, owner
 		editor.commands.setContent(value, { contentType: 'markdown', emitUpdate: false });
 	}, [editor, value]);
 
+	useEffect(() => {
+		if (!blockMenuTarget) return undefined;
+		function closeOnOutsideClick(event) {
+			if (!blockMenuRef.current?.contains(event.target)) setBlockMenuTarget(null);
+		}
+		function closeOnEscape(event) {
+			if (event.key === 'Escape') setBlockMenuTarget(null);
+		}
+		window.document.addEventListener('pointerdown', closeOnOutsideClick);
+		window.document.addEventListener('keydown', closeOnEscape);
+		return () => {
+			window.document.removeEventListener('pointerdown', closeOnOutsideClick);
+			window.document.removeEventListener('keydown', closeOnEscape);
+		};
+	}, [blockMenuTarget]);
+
 	function openMediaPicker(kind) {
 		if (!editor || !mediaInputRef.current) return;
 		pendingInsertPosition.current = editor.state.selection.from;
@@ -235,20 +253,20 @@ export default function MarkdownEditor({ value, onChange, editable = true, owner
 	}
 
 	function duplicateBlock() {
-		if (!editor || !blockTarget) return;
-		editor.chain().focus().insertContentAt(blockTarget.pos + blockTarget.node.nodeSize, blockTarget.node.toJSON()).run();
-		setBlockMenuOpen(false);
+		if (!editor || !blockMenuTarget) return;
+		editor.chain().focus().insertContentAt(blockMenuTarget.pos + blockMenuTarget.node.nodeSize, blockMenuTarget.node.toJSON()).run();
+		setBlockMenuTarget(null);
 	}
 
 	function deleteBlock() {
-		if (!editor || !blockTarget) return;
-		editor.chain().focus().deleteRange(safeRange(blockTarget.node, blockTarget.pos)).run();
-		setBlockMenuOpen(false);
+		if (!editor || !blockMenuTarget) return;
+		editor.chain().focus().deleteRange(safeRange(blockMenuTarget.node, blockMenuTarget.pos)).run();
+		setBlockMenuTarget(null);
 	}
 
 	function turnBlockInto(type, attrs = {}) {
-		if (!editor || !blockTarget) return;
-		const { node, pos } = blockTarget;
+		if (!editor || !blockMenuTarget) return;
+		const { node, pos } = blockMenuTarget;
 		if (['paragraph', 'heading', 'codeBlock'].includes(type)) {
 			editor.chain().focus().setNodeSelection(pos).setNode(type, attrs).run();
 		} else if (type === 'blockquote') {
@@ -263,7 +281,19 @@ export default function MarkdownEditor({ value, onChange, editable = true, owner
 				.run();
 		}
 		setTurnIntoOpen(false);
-		setBlockMenuOpen(false);
+		setBlockMenuTarget(null);
+	}
+
+	function openBlockMenu(event) {
+		if (!blockTarget) return;
+		const bounds = event.currentTarget.getBoundingClientRect();
+		const width = Math.min(230, window.innerWidth - 24);
+		setBlockMenuPosition({
+			left: Math.max(12, Math.min(bounds.right + 8, window.innerWidth - width - 12)),
+			top: Math.max(12, Math.min(bounds.top, window.innerHeight - 430)),
+		});
+		setTurnIntoOpen(false);
+		setBlockMenuTarget(blockTarget);
 	}
 
 	function toolbarButton(label, title, action, active = false) {
@@ -332,7 +362,6 @@ export default function MarkdownEditor({ value, onChange, editable = true, owner
 					nested
 					onNodeChange={({ node, pos }) => {
 						setBlockTarget(node ? { node, pos } : null);
-						if (!node) setBlockMenuOpen(false);
 					}}
 				>
 					<div className="rich-block-handle" contentEditable={false}>
@@ -341,30 +370,36 @@ export default function MarkdownEditor({ value, onChange, editable = true, owner
 							label="Open block actions or drag to reorder"
 							className="btn-flat"
 							onMouseDown={(event) => event.preventDefault()}
-							onClick={() => setBlockMenuOpen((open) => !open)}
+							onClick={openBlockMenu}
 						/>
-						{blockMenuOpen && blockTarget && (
-							<div className="rich-block-menu" role="menu" aria-label="Block actions">
-								<button type="button" role="menuitem" onClick={duplicateBlock}>Duplicate</button>
-								<button type="button" role="menuitem" onClick={() => setTurnIntoOpen((open) => !open)}>Turn into</button>
-								{turnIntoOpen && (
-									<div className="rich-block-menu-submenu" role="group" aria-label="Turn block into">
-										<button type="button" onClick={() => turnBlockInto('paragraph')}>Text</button>
-										<button type="button" onClick={() => turnBlockInto('heading', { level: 1 })}>Heading 1</button>
-										<button type="button" onClick={() => turnBlockInto('heading', { level: 2 })}>Heading 2</button>
-										<button type="button" onClick={() => turnBlockInto('heading', { level: 3 })}>Heading 3</button>
-										<button type="button" onClick={() => turnBlockInto('blockquote')}>Quote</button>
-										<button type="button" onClick={() => turnBlockInto('codeBlock')}>Code</button>
-										<button type="button" onClick={() => turnBlockInto('calloutBlock')}>Callout</button>
-										<button type="button" onClick={() => turnBlockInto('toggleBlock')}>Toggle</button>
-									</div>
-								)}
-								<button className="is-danger" type="button" role="menuitem" onClick={deleteBlock}>Delete</button>
-							</div>
-						)}
 					</div>
 				</DragHandle>
 			</div>
+			{blockMenuTarget && (
+				<div
+					ref={blockMenuRef}
+					className="rich-block-menu"
+					role="menu"
+					aria-label="Block actions"
+					style={{ left: blockMenuPosition.left, top: blockMenuPosition.top }}
+				>
+					<button type="button" role="menuitem" onClick={duplicateBlock}>Duplicate</button>
+					<button type="button" role="menuitem" onClick={() => setTurnIntoOpen((open) => !open)}>Turn into</button>
+					{turnIntoOpen && (
+						<div className="rich-block-menu-submenu" role="group" aria-label="Turn block into">
+							<button type="button" onClick={() => turnBlockInto('paragraph')}>Text</button>
+							<button type="button" onClick={() => turnBlockInto('heading', { level: 1 })}>Heading 1</button>
+							<button type="button" onClick={() => turnBlockInto('heading', { level: 2 })}>Heading 2</button>
+							<button type="button" onClick={() => turnBlockInto('heading', { level: 3 })}>Heading 3</button>
+							<button type="button" onClick={() => turnBlockInto('blockquote')}>Quote</button>
+							<button type="button" onClick={() => turnBlockInto('codeBlock')}>Code</button>
+							<button type="button" onClick={() => turnBlockInto('calloutBlock')}>Callout</button>
+							<button type="button" onClick={() => turnBlockInto('toggleBlock')}>Toggle</button>
+						</div>
+					)}
+					<button className="is-danger" type="button" role="menuitem" onClick={deleteBlock}>Delete</button>
+				</div>
+			)}
 
 			{slashMenu && filteredSlashCommands.length > 0 && (
 				<div className="rich-slash-menu" role="listbox" aria-label="Insert block" style={{ left: slashMenu.left, top: slashMenu.top }}>

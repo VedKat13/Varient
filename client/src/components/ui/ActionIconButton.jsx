@@ -10,6 +10,7 @@ const iconPaths = {
 	history: <><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></>,
 	help: <><circle cx="12" cy="12" r="9" /><path d="M9.6 9a2.5 2.5 0 1 1 4.3 1.7c-1.1 1.1-1.9 1.3-1.9 3" /><path d="M12 17h.01" /></>,
 	media: <><rect x="3" y="4" width="18" height="16" rx="1" /><circle cx="8.5" cy="9" r="1.5" /><path d="m21 15-5-5L5 20m9-1 3-3 4 4" /></>,
+	resize: <><path d="M8 3H3v5m13-5h5v5M3 16v5h5m8 0h5v-5" /><path d="m7 17 10-10" /></>,
 	fullscreen: <path d="M8 3H5a2 2 0 0 0-2 2v3m13-5h3a2 2 0 0 1 2 2v3M3 16v3a2 2 0 0 0 2 2h3m8 0h3a2 2 0 0 0 2-2v-3" />,
 	fullscreenExit: <path d="M8 3v5H3m13-5v5h5M3 16h5v5m13-5h-5v5" />,
 	paste: <><path d="M9 5H6v15h12v-4" /><path d="M9 3h6v4H9z" /><path d="m13 13 3 3 5-6" /></>,

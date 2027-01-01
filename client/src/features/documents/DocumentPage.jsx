@@ -675,7 +675,7 @@ export default function DocumentPage() {
 							</button>
 							<button className="editor-menu-action" type="button" onClick={() => {
 								closeEditorMenu();
-								downloadPdf(name || 'document', content);
+								void downloadPdf(name || 'document', content);
 							}}>
 								<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
 									<path d="M6 3h9l4 4v14H6z" /><path d="M14 3v5h5M9 16h6m-6-3h6" />

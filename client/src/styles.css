@@ -3935,6 +3935,7 @@ button:disabled,
 }
 
 .rich-media-block {
+	position: relative;
 	max-width: 100%;
 	margin: 0;
 	padding: 10px;
@@ -3946,13 +3947,63 @@ button:disabled,
 	border-color: var(--accent);
 }
 
-.rich-media-block > img,
+.rich-media-preview-trigger {
+	display: block;
+	width: 100%;
+	min-height: 0;
+	margin: 0;
+	padding: 0;
+	border: 0;
+	background: transparent;
+	cursor: zoom-in;
+}
+
+.rich-media-preview-trigger::before,
+.rich-media-preview-trigger::after {
+	display: none;
+}
+
+.rich-media-preview-trigger:hover:not(:disabled) {
+	background: transparent;
+}
+
+.rich-media-block > .rich-media-preview-trigger img,
 .rich-media-block > video {
 	display: block;
 	width: 100%;
 	max-height: 560px;
 	object-fit: contain;
 	background: var(--bg-void);
+}
+
+.rich-media-resize-handle {
+	position: absolute;
+	right: -12px;
+	bottom: -12px;
+	z-index: 3;
+	width: 34px;
+	min-width: 34px;
+	height: 34px;
+	min-height: 34px;
+	padding: 7px;
+	border: 1px solid var(--border-strong);
+	background: var(--bg-surface);
+	cursor: nwse-resize;
+	touch-action: none;
+}
+
+.rich-media-resize-handle svg {
+	width: 18px;
+	height: 18px;
+}
+
+.rich-media-resize-handle:hover:not(:disabled) {
+	background: var(--bg-elevated);
+}
+
+.rich-media-block > img,
+.rich-media-block > video {
+	max-width: 100%;
 }
 
 .rich-media-block > audio {
@@ -3966,28 +4017,6 @@ button:disabled,
 	border-bottom: 1px solid var(--border);
 	background: transparent;
 	font-size: 0.82rem;
-}
-
-.rich-media-actions {
-	display: flex;
-	flex-wrap: wrap;
-	align-items: center;
-	gap: 8px;
-	padding-top: 8px;
-}
-
-.rich-media-resize {
-	display: inline-flex;
-	grid-template-columns: auto minmax(100px, 180px);
-	align-items: center;
-	gap: 8px;
-	font-size: 0.72rem;
-}
-
-.rich-media-resize input {
-	width: min(40vw, 180px);
-	min-height: 30px;
-	padding: 0;
 }
 
 .rich-callout-block,
@@ -4049,27 +4078,33 @@ button:disabled,
 	cursor: grab;
 }
 
-.rich-block-menu,
-.rich-block-menu-submenu {
-	position: absolute;
-	left: 36px;
-	top: 0;
+.rich-block-menu {
+	position: fixed;
 	z-index: 45;
-	display: grid;
-	min-width: 150px;
-	max-height: min(60vh, 360px);
-	overflow-y: auto;
+	display: flex;
+	flex-direction: column;
+	width: min(230px, calc(100vw - 24px));
 	padding: 5px;
 	border: 1px solid var(--border-strong);
 	background: var(--bg-surface);
 	box-shadow: 4px 4px 0 #000;
 }
 
+.rich-block-menu-submenu {
+	display: flex;
+	flex-direction: column;
+	padding: 4px 0 4px 10px;
+	border-left: 1px solid var(--border);
+}
+
 .rich-block-menu button,
 .rich-block-menu-submenu button {
 	justify-content: flex-start;
 	width: 100%;
+	min-width: 0;
 	margin: 0;
+	padding-right: 8px;
+	padding-left: 8px;
 	text-align: left;
 }
 

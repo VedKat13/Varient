@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Highlight } from '@tiptap/extension-highlight';
+import { Image } from '@tiptap/extension-image';
 import { Link } from '@tiptap/extension-link';
 import { TableKit } from '@tiptap/extension-table';
 import { TaskItem } from '@tiptap/extension-task-item';
@@ -232,7 +233,7 @@ test('Catch media cleanup keeps recent uploads and active references', () => {
 
 test('rich editor round-trips existing media references and markdown directives', () => {
 	const markdown = new MarkdownManager({
-		extensions: [StarterKit, MediaBlock, CalloutBlock, ToggleBlock],
+		extensions: [StarterKit, MediaBlock, Image, CalloutBlock, ToggleBlock],
 	});
 	const source = [
 		'# Media notes',
