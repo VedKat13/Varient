@@ -86,6 +86,24 @@ export default function DocumentPage() {
 		};
 	}, [settingsOpen]);
 
+	useEffect(() => {
+		if (!settingsOpen) return undefined;
+		function closeOnOutsideClick(event) {
+			if (!editorSettingsRef.current?.contains(event.target)) setSettingsOpen(false);
+		}
+		function closeOnEscape(event) {
+			if (event.key !== 'Escape') return;
+			setSettingsOpen(false);
+			editorSettingsRef.current?.querySelector('.editor-settings-trigger')?.focus();
+		}
+		window.document.addEventListener('pointerdown', closeOnOutsideClick);
+		window.document.addEventListener('keydown', closeOnEscape);
+		return () => {
+			window.document.removeEventListener('pointerdown', closeOnOutsideClick);
+			window.document.removeEventListener('keydown', closeOnEscape);
+		};
+	}, [settingsOpen]);
+
 	const mainBranch = branches.find((entry) => entry.name === 'main');
 	const branchStatuses = Object.fromEntries(
 		branches.map((entry) => [entry.name, getBranchStatus(entry, mainBranch, allCommits)]),
@@ -161,7 +179,7 @@ export default function DocumentPage() {
 		setSettingsWarning('');
 		if (!userId) return;
 		try {
-			setAutosaveEnabled(readEditorSettings(userId).autosave === true);
+			setAutosaveEnabled(readEditorSettings(userId).autosave !== false);
 			setSettingsWarning('');
 		} catch {
 			setSettingsWarning('Editor settings could not be read. Autosave is off.');
@@ -288,6 +306,11 @@ export default function DocumentPage() {
 		} catch {
 			setSettingsWarning('Autosave preference could not be saved in this browser.');
 		}
+	}
+
+	function closeEditorMenu() {
+		setSettingsOpen(false);
+		editorSettingsRef.current?.querySelector('.editor-settings-trigger')?.focus();
 	}
 
 	async function saveDocument(draft = latestDraft.current, expectedUpdatedAt = version.current) {
@@ -546,18 +569,26 @@ export default function DocumentPage() {
 		}
 	}
 
-	const statusModifier = conflict ? 'conflict' : saveState === 'failed' ? 'failed' : saveState === 'saving' ? 'saving' : dirty ? 'unsaved' : 'saved';
-	const statusLabel = saveState === 'saving'
+	const saveStatus = saveState === 'saving'
 		? 'Saving…'
 		: conflict
-			? 'Version conflict'
+			? 'Conflict'
 			: saveState === 'failed'
-				? 'Save failed'
+				? 'Couldn’t save'
 				: dirty
-					? 'Unsaved changes'
+					? 'Unsaved'
 					: hasUncommittedChanges
 						? 'Saved · uncommitted'
 						: 'Saved';
+	const topBarStatus = conflict
+		? 'conflict'
+		: saveState === 'failed'
+			? 'failed'
+			: dirty || saveState === 'saving'
+				? 'unsaved'
+				: saveState === 'saved'
+					? 'saved'
+					: null;
 	const docBase = `/projects/${projectId}/documents/${documentId}`;
 	const branchQuery = branchName !== 'main' ? `?branch=${encodeURIComponent(branchName)}` : '';
 
@@ -568,11 +599,11 @@ export default function DocumentPage() {
 			documentId={documentId}
 			branchName={branchName}
 			historyCount={commits.length}
-			topBarStatus={statusModifier}
-			topBarStatusLabel={statusLabel}
+			topBarStatus={topBarStatus}
+			topBarStatusLabel={saveStatus}
 			breadcrumbs={[
+				{ label: 'Projects', to: '/projects' },
 				{ label: projectName || 'Project', to: `/projects/${projectId}` },
-				{ label: name || document?.name || 'Document' },
 			]}
 			branchMenu={
 				document && (
@@ -591,40 +622,104 @@ export default function DocumentPage() {
 			}
 			topBarActions={
 				document && (
-					<>
-						<ActionIconButton
-							icon="changes"
-							className="button-secondary"
-							label="Review changes since last commit"
-							disabled={dirty || saveState === 'saving' || saveState === 'loading'}
-							onClick={() => void openChangesDialog()}
-						/>
-						<details className="topbar-download-menu">
-							<summary aria-label="Download document" title="Download document">
+					<details
+						className="editor-settings"
+						ref={editorSettingsRef}
+						open={settingsOpen}
+						onToggle={(event) => setSettingsOpen(event.currentTarget.open)}
+					>
+						<summary
+							className="editor-settings-trigger button-secondary"
+							aria-label="Editor menu"
+							aria-expanded={settingsOpen}
+							aria-controls="editor-settings-panel"
+							title="Editor menu"
+						>
+							<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+								<path d="M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7Z" />
+								<path d="m19.4 13.5 1.1.9-1.4 2.4-1.4-.5a7.9 7.9 0 0 1-1.5.9l-.3 1.5h-2.8l-.4-1.5a7.9 7.9 0 0 1-1.6-.9l-1.4.5-1.4-2.4 1.1-.9a7.4 7.4 0 0 1 0-1.8l-1.1-.9 1.4-2.4 1.4.5a7.9 7.9 0 0 1 1.6-.9l.4-1.5h2.8l.3 1.5a7.9 7.9 0 0 1 1.5.9l1.4-.5 1.4 2.4-1.1.9a7.4 7.4 0 0 1 0 1.8Z" />
+							</svg>
+						</summary>
+						<div className="editor-settings-panel" id="editor-settings-panel" aria-label="Editor actions">
+							<p className="editor-settings-heading">Editor settings</p>
+							<label className="editor-settings-option">
+								<input
+									type="checkbox"
+									checked={autosaveEnabled}
+									onChange={(event) => setAutosave(event.target.checked)}
+								/>
+								<span>Autosave edits</span>
+							</label>
+							<p className="editor-settings-help">
+								{autosaveEnabled
+									? 'Drafts save automatically after a short pause.'
+									: 'Drafts stay in this browser until you choose Save.'}
+							</p>
+							<div className="editor-menu-divider" />
+							<button className="editor-menu-action" type="button" onClick={() => {
+								closeEditorMenu();
+								downloadMarkdown(name || 'document', content);
+							}}>
 								<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
 									<path d="M12 3v12m0 0 5-5m-5 5-5-5" /><path d="M5 17v4h14v-4" />
 								</svg>
-								<span className="topbar-download-label">Download</span>
-							</summary>
-							<div className="topbar-download-options">
-								<button type="button" onClick={(event) => {
-									event.currentTarget.closest('details').open = false;
-									downloadMarkdown(name || 'document', content);
-								}}>Download Markdown</button>
-								<button type="button" onClick={(event) => {
-									event.currentTarget.closest('details').open = false;
-									downloadPdf(name || 'document', content);
-								}}>Save as PDF</button>
-							</div>
-						</details>
-						<ActionIconButton
-							icon="save"
-							label="Commit saved draft"
-							title="Commit saved draft (Ctrl/⌘+Enter)"
-							disabled={committing || dirty || saveState !== 'saved' || Boolean(conflict)}
-							onClick={() => { setCommitError(''); setCommitDialogOpen(true); }}
-						/>
-					</>
+								<span>Download Markdown</span>
+							</button>
+							<button className="editor-menu-action" type="button" onClick={() => {
+								closeEditorMenu();
+								downloadPdf(name || 'document', content);
+							}}>
+								<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+									<path d="M6 3h9l4 4v14H6z" /><path d="M14 3v5h5M9 16h6m-6-3h6" />
+								</svg>
+								<span>Save as PDF</span>
+							</button>
+							<button
+								className="editor-menu-action"
+								type="button"
+								disabled={dirty || saveState === 'saving' || saveState === 'loading'}
+								onClick={() => {
+									closeEditorMenu();
+									void openChangesDialog();
+								}}
+							>
+								<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+									<path d="M4 7h15l-3-3m4 13H5l3 3" /><path d="M16 4l3 3-3 3M8 14l-3 3 3 3" />
+								</svg>
+								<span>Changes since last commit</span>
+							</button>
+							<button
+								className="editor-menu-action"
+								type="button"
+								disabled={committing || dirty || saveState !== 'saved' || Boolean(conflict)}
+								onClick={() => {
+									closeEditorMenu();
+									setCommitError('');
+									setCommitDialogOpen(true);
+								}}
+							>
+								<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+									<path d="M5 3h11l3 3v15H5z" /><path d="M8 3v6h8V4M8 21v-8h8v8" />
+								</svg>
+								<span>Commit saved draft</span>
+							</button>
+							<div className="editor-menu-divider" />
+							<button
+								className="editor-menu-action editor-menu-action--danger"
+								type="button"
+								disabled={deleting || saveState === 'saving' || editorLocked}
+								onClick={() => {
+									closeEditorMenu();
+									setDeleteOpen(true);
+								}}
+							>
+								<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+									<path d="M4 7h16M9 7V4h6v3m3 0-.8 13H6.8L6 7m4 4v5m4-5v5" />
+								</svg>
+								<span>Delete document</span>
+							</button>
+						</div>
+					</details>
 				)
 			}
 		>
@@ -636,69 +731,29 @@ export default function DocumentPage() {
 				<div className="editor-workspace">
 					<main className="editor-pane">
 						<div className="editor-meta-strip">
-							<div className="actions-row">
-								<input
-									className="editor-name-input"
-									aria-label="Document name"
-									value={name}
-									onChange={(event) => changeDraft({ name: event.target.value })}
-									required
-									maxLength={100}
-									disabled={editorLocked}
+							<input
+								className="editor-name-input"
+								aria-label="Document title"
+								title={name}
+								value={name}
+								onChange={(event) => changeDraft({ name: event.target.value })}
+								required
+								maxLength={100}
+								disabled={editorLocked}
+							/>
+							<div className="editor-title-actions">
+								<span className={`editor-save-status editor-save-status--${conflict ? 'conflict' : saveState}`} role="status" aria-live="polite">
+									{saveState === 'saving' && <span className="editor-save-spinner" aria-hidden="true" />}
+									{saveStatus}
+								</span>
+								<ActionIconButton
+									icon="save"
+									className="btn-flat editor-save-button"
+									label={saveState === 'failed' ? 'Retry saving draft' : 'Save draft'}
+									onClick={() => void saveDocument()}
+									disabled={!dirty || saveState === 'saving' || Boolean(conflict)}
+									title="Save draft (Ctrl/⌘+S)"
 								/>
-							</div>
-							<div className="actions-row">
-								{(dirty || saveState === 'failed') && (
-									<ActionIconButton
-										icon="save"
-										className="btn-flat btn-flat--accent"
-										label={saveState === 'failed' ? 'Retry saving draft' : 'Save draft now'}
-										onClick={() => void saveDocument()}
-										disabled={saveState === 'saving' || Boolean(conflict)}
-										title="Save draft (Ctrl/⌘+S)"
-									/>
-								)}
-								<div className="editor-settings" ref={editorSettingsRef}>
-									<button
-										className="editor-settings-trigger button-secondary"
-										type="button"
-										aria-label="Editor settings"
-										aria-expanded={settingsOpen}
-										title="Editor settings"
-										onClick={() => setSettingsOpen((open) => !open)}
-									>
-										<svg viewBox="0 0 24 24" aria-hidden="true">
-											<path d="M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7Z" />
-											<path d="m19.4 13.5 1.1.9-1.6 2.8-1.4-.5a7.8 7.8 0 0 1-1.5.9l-.2 1.5h-3.2l-.2-1.5a7.8 7.8 0 0 1-1.5-.9l-1.4.5-1.6-2.8 1.1-.9a7 7 0 0 1 0-1.8l-1.1-.9 1.6-2.8 1.4.5a7.8 7.8 0 0 1 1.5-.9l.2-1.5h3.2l.2 1.5a7.8 7.8 0 0 1 1.5.9l1.4-.5 1.6 2.8-1.1.9a7 7 0 0 1 0 1.8Z" />
-										</svg>
-									</button>
-									{settingsOpen && (
-										<div className="editor-settings-panel" id="editor-settings-panel">
-											<p className="editor-settings-heading">Writing preferences</p>
-											<label className="editor-settings-option">
-												<input
-													type="checkbox"
-													checked={autosaveEnabled}
-													onChange={(event) => setAutosave(event.target.checked)}
-												/>
-												<span>Autosave edits</span>
-											</label>
-											<p className="editor-settings-help">
-												{autosaveEnabled
-													? 'Drafts save automatically after a short pause.'
-													: 'Drafts stay in this browser until you choose Save now.'}
-											</p>
-										</div>
-									)}
-								</div>
-								<button
-									className="btn-flat btn-flat--danger"
-									type="button"
-									onClick={() => setDeleteOpen(true)}
-									disabled={deleting || saveState === 'saving' || editorLocked}
-								>
-									Delete
-								</button>
 							</div>
 						</div>
 
