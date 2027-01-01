@@ -15,12 +15,12 @@ const helpSections = [
 		title: 'Features',
 		content: (
 			<ul>
-				<li><strong>Writing:</strong> edit Markdown, save drafts, and optionally enable autosave in the editor menu.</li>
+				<li><strong>Writing:</strong> edit Markdown in rich blocks, save drafts, optionally enable autosave, and add image, audio, or video files up to 20 MB each.</li>
 				<li><strong>Branches:</strong> create and switch between named document branches.</li>
 				<li><strong>History:</strong> review commits, compare versions, and restore an earlier version.</li>
 				<li><strong>Merge:</strong> compare branch changes and resolve text conflicts before applying a merge.</li>
 				<li><strong>Trash:</strong> restore trashed projects or permanently delete them before scheduled removal.</li>
-				<li><strong>Catch:</strong> capture short notes from the projects screen.</li>
+				<li><strong>Catch:</strong> capture short notes and up to five image, audio, or video files per item. Catch items and their media expire after one hour.</li>
 			</ul>
 		),
 	},
@@ -29,7 +29,10 @@ const helpSections = [
 		content: (
 			<ul>
 				<li>Use the document sidebar to open Write, History, Compare, Merge, or Branches.</li>
-				<li>In Write, use the editor menu for autosave, downloads, commit changes, and document deletion.</li>
+				<li>In Write, type <code>/</code> to insert blocks, use the toolbar for text formatting, and use a block handle to reorder, duplicate, delete, or change a block.</li>
+				<li>Add image, audio, or video with Add media, paste, or drag and drop. Media appears inline; use its controls to caption, resize supported types, or delete it.</li>
+				<li>Use the editor menu for autosave, downloads, commit changes, and document deletion.</li>
+				<li>In Catch, select Add media, review the attachments, then save the note. Media is private to your account and expires with its Catch item.</li>
 				<li>Save a draft before switching branches; create a commit when you want a named history point.</li>
 				<li>Open Trash from the projects sidebar. Restore a project there, or choose permanent deletion and confirm.</li>
 				<li>Open the profile menu to manage your profile, export account data, or begin account deletion.</li>

@@ -1,8 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import MediaAttachments from '../../components/MediaAttachments.jsx';
 import ActionIconButton from '../../components/ui/ActionIconButton.jsx';
+import { useSupabaseSession } from '../../hooks/useSupabaseSession.js';
 import { apiRequest } from '../../services/api.js';
 import { formatCatchCountdown, splitCatchLinks } from '../../lib/catchFormatting.js';
+import {
+	createMediaReference,
+	getMediaReferences,
+	MAX_CATCH_MEDIA_PER_ITEM,
+	removeMediaReferences as stripMediaReferences,
+} from '../../lib/mediaFormatting.js';
+import { pruneExpiredCatchMedia, removeCatchMediaReferences, uploadMediaFile } from '../../lib/mediaStorage.js';
 
 const MAX_CHARACTERS = 10000;
 
@@ -14,6 +23,7 @@ function CatchContent({ content }) {
 
 export default function CatchPanel() {
 	const [searchParams, setSearchParams] = useSearchParams();
+	const { session } = useSupabaseSession();
 	const [items, setItems] = useState([]);
 	const [draft, setDraft] = useState('');
 	const [sharePending, setSharePending] = useState(false);
@@ -21,6 +31,7 @@ export default function CatchPanel() {
 	const [loading, setLoading] = useState(true);
 	const [saving, setSaving] = useState(false);
 	const [pasting, setPasting] = useState(false);
+	const [uploadingMedia, setUploadingMedia] = useState(false);
 	const [deletingId, setDeletingId] = useState(null);
 	const [copiedId, setCopiedId] = useState(null);
 	const [error, setError] = useState('');
@@ -28,15 +39,21 @@ export default function CatchPanel() {
 	const requestInFlight = useRef(false);
 	const mounted = useRef(true);
 	const textareaRef = useRef(null);
+	const mediaInputRef = useRef(null);
 
 	const refresh = useCallback(async () => {
 		if (requestInFlight.current) return;
 		requestInFlight.current = true;
 		try {
-			const { items: result } = await apiRequest('/api/v1/catch');
+			const { items: result } = await apiRequest('/api/v1/catch', { cacheResponse: false });
 			if (mounted.current) {
 				setItems(result);
 				setError('');
+				try {
+					await pruneExpiredCatchMedia(session?.user?.id, result);
+				} catch {
+					setNotice('Some expired media could not be removed yet.');
+				}
 			}
 		} catch (loadError) {
 			if (mounted.current) setError(loadError.message);
@@ -44,7 +61,7 @@ export default function CatchPanel() {
 			requestInFlight.current = false;
 			if (mounted.current) setLoading(false);
 		}
-	}, []);
+	}, [session?.user?.id]);
 
 	useEffect(() => {
 		mounted.current = true;
@@ -79,6 +96,15 @@ export default function CatchPanel() {
 	}, [searchParams, setSearchParams]);
 
 	const activeItems = items.filter((item) => new Date(item.expiresAt).getTime() > now);
+	const nextExpiryAt = activeItems.length
+		? Math.min(...activeItems.map((item) => new Date(item.expiresAt).getTime()))
+		: null;
+
+	useEffect(() => {
+		if (nextExpiryAt === null) return undefined;
+		const timer = window.setTimeout(() => void refresh(), Math.max(0, nextExpiryAt - Date.now()) + 1000);
+		return () => window.clearTimeout(timer);
+	}, [nextExpiryAt, refresh]);
 
 	async function pasteFromClipboard() {
 		setError('');
@@ -94,6 +120,32 @@ export default function CatchPanel() {
 			setError('Clipboard access was blocked. Paste directly into the text box.');
 		} finally {
 			setPasting(false);
+		}
+	}
+
+	async function addMediaFiles(event) {
+		const files = Array.from(event.target.files ?? []);
+		event.target.value = '';
+		if (!files.length) return;
+		const existingMediaCount = getMediaReferences(draft).length;
+		if (existingMediaCount + files.length > MAX_CATCH_MEDIA_PER_ITEM) {
+			setError(`Catch items can include up to ${MAX_CATCH_MEDIA_PER_ITEM} media files.`);
+			return;
+		}
+		setUploadingMedia(true);
+		setError('');
+		setNotice('');
+		try {
+			for (const mediaFile of files) {
+				const path = await uploadMediaFile(mediaFile, session?.user?.id, 'catch');
+				const reference = createMediaReference(mediaFile.name, path, mediaFile.type);
+				setDraft((current) => `${current}${current.trim() ? '\n\n' : ''}${reference}`);
+			}
+			setNotice(`${files.length} media file${files.length === 1 ? '' : 's'} added. Save the Catch item to keep them for one hour.`);
+		} catch (uploadError) {
+			setError(uploadError.message || 'Unable to add media.');
+		} finally {
+			setUploadingMedia(false);
 		}
 	}
 
@@ -128,7 +180,7 @@ export default function CatchPanel() {
 		setError('');
 		setNotice('');
 		try {
-			await navigator.clipboard.writeText(item.content);
+			await navigator.clipboard.writeText(stripMediaReferences(item.content));
 			setCopiedId(item.id);
 			window.setTimeout(() => setCopiedId((current) => current === item.id ? null : current), 1800);
 		} catch {
@@ -143,6 +195,11 @@ export default function CatchPanel() {
 		try {
 			await apiRequest(`/api/v1/catch/${item.id}`, { method: 'DELETE' });
 			setItems((current) => current.filter(({ id }) => id !== item.id));
+			try {
+				await removeCatchMediaReferences(item.content, session?.user?.id);
+			} catch {
+				setNotice('Catch item deleted. Its media will be cleaned up on the next Catch load.');
+			}
 		} catch (deleteError) {
 			setError(deleteError.message);
 		} finally {
@@ -168,7 +225,7 @@ export default function CatchPanel() {
 				<span className="catch-capacity">{activeItems.length} / 20 active</span>
 			</div>
 			<form className="catch-compose" onSubmit={(event) => void saveCatch(event)}>
-				<label className="catch-input-label" htmlFor="catch-draft">Text or link</label>
+				<label className="catch-input-label" htmlFor="catch-draft">Text, link, or media</label>
 				<textarea
 					id="catch-draft"
 					ref={textareaRef}
@@ -181,11 +238,23 @@ export default function CatchPanel() {
 					placeholder="Paste a link or write a quick note…"
 					aria-describedby="catch-compose-help catch-character-count"
 				/>
+				<MediaAttachments content={draft} className="catch-media-preview" />
+				<input
+					ref={mediaInputRef}
+					className="media-file-input"
+					type="file"
+					accept="image/*,audio/*,video/*"
+					multiple
+					aria-label="Choose images, audio, or video"
+					tabIndex={-1}
+					onChange={(event) => void addMediaFiles(event)}
+				/>
 				<div className="catch-compose-footer">
-					<p id="catch-compose-help" className="muted">Enter saves · Shift+Enter adds a line</p>
+					<p id="catch-compose-help" className="muted">Enter saves · Shift+Enter adds a line · Up to 20 MB per media file</p>
 					<span id="catch-character-count" className={tooLong ? 'error catch-character-count' : 'muted catch-character-count'}>{characterCount.toLocaleString()} / 10,000</span>
 					<div className="catch-actions">
 						<ActionIconButton icon="paste" label={pasting ? 'Pasting from clipboard' : 'Paste from clipboard'} className="button-secondary" onClick={() => void pasteFromClipboard()} disabled={pasting || saving} />
+						<ActionIconButton icon="media" label={uploadingMedia ? 'Adding media' : 'Add media'} className="button-secondary" onClick={() => mediaInputRef.current?.click()} disabled={uploadingMedia || saving || activeItems.length >= 20} />
 						<ActionIconButton icon="save" label={saving ? 'Saving catch item' : sharePending ? 'Confirm and save shared content' : 'Save catch item'} type="submit" disabled={saving || !draft.length || tooLong || activeItems.length >= 20} />
 					</div>
 				</div>
@@ -210,7 +279,10 @@ export default function CatchPanel() {
 				<ul className="catch-list" aria-label="Active Catch items">
 					{activeItems.map((item) => (
 						<li className="catch-item" key={item.id}>
-							<div className="catch-item-content"><CatchContent content={item.content} /></div>
+							<div className="catch-item-content">
+								<CatchContent content={stripMediaReferences(item.content)} />
+								<MediaAttachments content={item.content} />
+							</div>
 							<div className="catch-item-footer">
 								<time dateTime={item.expiresAt} className="catch-countdown">Expires in {formatCatchCountdown(item.expiresAt, now)}</time>
 								<div className="catch-actions">

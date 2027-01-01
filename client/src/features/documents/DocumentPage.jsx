@@ -801,7 +801,8 @@ export default function DocumentPage() {
 									value={content}
 									onChange={(value) => changeDraft({ content: value })}
 									editable={!editorLocked}
-									height="100%"
+									ownerId={session?.user?.id}
+									documentId={documentId}
 								/>
 							</Suspense>
 						</div>

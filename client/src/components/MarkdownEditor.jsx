@@ -1,67 +1,388 @@
-import CodeMirror, { EditorView } from '@uiw/react-codemirror';
-import { markdown } from '@codemirror/lang-markdown';
-import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
-import { tags as t } from '@lezer/highlight';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { EditorContent, ReactNodeViewRenderer, useEditor } from '@tiptap/react';
+import { DragHandle } from '@tiptap/extension-drag-handle-react';
+import { StarterKit } from '@tiptap/starter-kit';
+import { Markdown } from '@tiptap/markdown';
+import { Placeholder } from '@tiptap/extension-placeholder';
+import { Highlight } from '@tiptap/extension-highlight';
+import { Image } from '@tiptap/extension-image';
+import { Link } from '@tiptap/extension-link';
+import { TableKit } from '@tiptap/extension-table';
+import { TaskItem } from '@tiptap/extension-task-item';
+import { TaskList } from '@tiptap/extension-task-list';
+import ActionIconButton from './ui/ActionIconButton.jsx';
+import MediaBlockView from './editor/MediaBlockView.jsx';
+import { CalloutBlockView, ToggleBlockView } from './editor/ContainerBlockView.jsx';
+import { CalloutBlock, MediaBlock, ToggleBlock, UnderlineMarkdown } from './editor/extensions.js';
+import { uploadMediaFile } from '../lib/mediaStorage.js';
 
-const SANS = 'ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif';
+const extensions = [
+	StarterKit.configure({ link: false, underline: false }),
+	Markdown.configure({ markedOptions: { gfm: true } }),
+	Link.configure({ openOnClick: false, markdownLinks: true }),
+	UnderlineMarkdown,
+	Highlight,
+	Placeholder.configure({ placeholder: 'Type / for commands' }),
+	Image.configure({ resize: { enabled: true, minWidth: 100, minHeight: 80, alwaysPreserveAspectRatio: true } }),
+	TableKit.configure({ table: { resizable: true } }),
+	TaskList,
+	TaskItem.configure({ nested: true }),
+	MediaBlock.extend({ addNodeView: () => ReactNodeViewRenderer(MediaBlockView) }),
+	CalloutBlock.extend({ addNodeView: () => ReactNodeViewRenderer(CalloutBlockView) }),
+	ToggleBlock.extend({ addNodeView: () => ReactNodeViewRenderer(ToggleBlockView) }),
+];
 
-const pageTheme = EditorView.theme({
-	'&': { backgroundColor: 'var(--bg-editor)', color: 'var(--text-primary)', fontSize: '16px' },
-	'&.cm-focused': { outline: 'none' },
-	'.cm-scroller': { fontFamily: SANS, lineHeight: '1.6', overflow: 'auto' },
-	'.cm-content': {
-		width: '100%',
-		maxWidth: 'var(--editor-content-width, 1000px)',
-		margin: '0 auto',
-		padding: '32px 20px 30vh',
-		borderLeft: '1px solid var(--border)',
-		borderRight: '1px solid var(--border)',
-		caretColor: 'var(--text-primary)',
-	},
-	'.cm-line': { padding: '3px 2px' },
-	'.cm-cursor, .cm-dropCursor': { borderLeftColor: 'var(--text-primary)', borderLeftWidth: '2px' },
-	'&.cm-focused .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection': {
-		backgroundColor: 'rgba(35, 131, 226, 0.28)',
-	},
-	'.cm-placeholder': { color: 'var(--text-muted)' },
-	'.cm-tooltip': {
-		backgroundColor: 'var(--bg-surface)',
-		border: '1px solid var(--border)',
-		borderRadius: '6px',
-		color: 'var(--text-primary)',
-	},
-	'.cm-tooltip-autocomplete > ul > li[aria-selected]': {
-		backgroundColor: 'var(--accent)',
-		color: 'var(--accent-ink)',
-	},
-	'.cm-panels': { backgroundColor: 'var(--bg-surface)', color: 'var(--text-primary)', borderColor: 'var(--border)' },
-}, { dark: true });
+const mediaAccept = { image: 'image/*', audio: 'audio/*', video: 'video/*' };
 
-const pageHighlight = HighlightStyle.define([
-	{ tag: t.heading1, fontSize: '1.875em', fontWeight: '700', lineHeight: '1.3' },
-	{ tag: t.heading2, fontSize: '1.5em', fontWeight: '600', lineHeight: '1.3' },
-	{ tag: t.heading3, fontSize: '1.25em', fontWeight: '600', lineHeight: '1.3' },
-	{ tag: [t.heading4, t.heading5, t.heading6], fontWeight: '600' },
-	{ tag: t.strong, fontWeight: '700' },
-	{ tag: t.emphasis, fontStyle: 'italic' },
-	{ tag: t.link, textDecoration: 'underline' },
-	{ tag: t.quote, color: 'var(--text-muted)' },
-	{ tag: t.monospace, fontFamily: 'var(--font-mono)', fontSize: '0.875em', color: '#eb7a72' },
-	{ tag: [t.processingInstruction, t.url, t.contentSeparator], color: 'var(--text-muted)' },
-]);
+const slashCommands = [
+	{ title: 'Text', detail: 'Start a paragraph', keywords: 'paragraph text', run: (editor) => editor.chain().focus().setParagraph().run() },
+	{ title: 'Heading 1', detail: 'Large section heading', keywords: 'h1 heading', run: (editor) => editor.chain().focus().setNode('heading', { level: 1 }).run() },
+	{ title: 'Heading 2', detail: 'Medium section heading', keywords: 'h2 heading', run: (editor) => editor.chain().focus().setNode('heading', { level: 2 }).run() },
+	{ title: 'Heading 3', detail: 'Small section heading', keywords: 'h3 heading', run: (editor) => editor.chain().focus().setNode('heading', { level: 3 }).run() },
+	{ title: 'Bulleted list', detail: 'Unordered list', keywords: 'bullet list', run: (editor) => editor.chain().focus().toggleBulletList().run() },
+	{ title: 'Numbered list', detail: 'Ordered list', keywords: 'ordered number list', run: (editor) => editor.chain().focus().toggleOrderedList().run() },
+	{ title: 'Checklist', detail: 'Tasks with checkboxes', keywords: 'task todo checklist', run: (editor) => editor.chain().focus().toggleTaskList().run() },
+	{ title: 'Quote', detail: 'Quoted text block', keywords: 'quote blockquote', run: (editor) => editor.chain().focus().toggleBlockquote().run() },
+	{ title: 'Divider', detail: 'Horizontal separator', keywords: 'rule divider line', run: (editor) => editor.chain().focus().setHorizontalRule().run() },
+	{ title: 'Code block', detail: 'Monospaced code', keywords: 'code pre', run: (editor) => editor.chain().focus().toggleCodeBlock().run() },
+	{ title: 'Callout', detail: 'Highlighted note block', keywords: 'callout note alert', run: (editor) => editor.chain().focus().insertContent({ type: 'calloutBlock', attrs: { title: 'Note' }, content: [{ type: 'paragraph' }] }).run() },
+	{ title: 'Toggle', detail: 'Collapsible content', keywords: 'toggle details collapse', run: (editor) => editor.chain().focus().insertContent({ type: 'toggleBlock', attrs: { title: 'Toggle' }, content: [{ type: 'paragraph' }] }).run() },
+	{ title: 'Table', detail: 'Insert a 3 by 3 table', keywords: 'table grid', run: (editor) => editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run() },
+	{ title: 'Image', detail: 'Upload an image block', keywords: 'image photo picture', mediaKind: 'image' },
+	{ title: 'Audio', detail: 'Upload an audio block', keywords: 'audio mp3 sound', mediaKind: 'audio' },
+	{ title: 'Video', detail: 'Upload a video block', keywords: 'video movie', mediaKind: 'video' },
+];
 
-export default function MarkdownEditor({ value, onChange, editable = true, height = '100%' }) {
+function safeRange(node, pos) {
+	return { from: pos, to: pos + node.nodeSize };
+}
+
+export default function MarkdownEditor({ value, onChange, editable = true, ownerId, documentId }) {
+	const mediaInputRef = useRef(null);
+	const pendingInsertPosition = useRef(null);
+	const slashMenuRef = useRef(null);
+	const slashCommandsRef = useRef([]);
+	const activeSlashIndexRef = useRef(0);
+	const [uploadProgress, setUploadProgress] = useState(null);
+	const [uploadError, setUploadError] = useState('');
+	const [slashMenu, setSlashMenu] = useState(null);
+	const [activeSlashIndex, setActiveSlashIndex] = useState(0);
+	const [blockTarget, setBlockTarget] = useState(null);
+	const [blockMenuOpen, setBlockMenuOpen] = useState(false);
+	const [turnIntoOpen, setTurnIntoOpen] = useState(false);
+
+	const updateSlashMenu = useCallback((currentEditor) => {
+		const selection = currentEditor.state.selection;
+		if (!selection.empty || !selection.$from.parent.isTextblock) {
+			setSlashMenu(null);
+			return;
+		}
+		const textBefore = selection.$from.parent.textBetween(0, selection.$from.parentOffset, '\n', '\uFFFC');
+		const match = /(^|\s)\/([\w -]*)$/u.exec(textBefore);
+		if (!match) {
+			setSlashMenu(null);
+			return;
+		}
+		const slashOffset = match.index + match[1].length;
+		const rect = currentEditor.view.coordsAtPos(selection.from);
+		setSlashMenu({
+			from: selection.$from.start() + slashOffset,
+			to: selection.from,
+			query: match[2].trim().toLowerCase(),
+			left: Math.min(rect.left, window.innerWidth - 300),
+			top: Math.min(rect.bottom + 8, window.innerHeight - 320),
+		});
+		setActiveSlashIndex(0);
+	}, []);
+
+	const editor = useEditor({
+		extensions,
+		content: value,
+		contentType: 'markdown',
+		editable,
+		immediatelyRender: false,
+		onUpdate: ({ editor: currentEditor }) => {
+			onChange(currentEditor.getMarkdown());
+			updateSlashMenu(currentEditor);
+		},
+		onSelectionUpdate: ({ editor: currentEditor }) => updateSlashMenu(currentEditor),
+		editorProps: {
+			attributes: { 'aria-label': 'Markdown document editor' },
+			handleKeyDown: (_view, event) => {
+				if (!slashMenuRef.current) return false;
+				const commands = slashCommandsRef.current;
+				const count = Math.max(commands.length, 1);
+				if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+					event.preventDefault();
+					const direction = event.key === 'ArrowDown' ? 1 : -1;
+					activeSlashIndexRef.current = (activeSlashIndexRef.current + direction + count) % count;
+					setActiveSlashIndex(activeSlashIndexRef.current);
+					return true;
+				}
+				if (event.key === 'Escape') {
+					event.preventDefault();
+					setSlashMenu(null);
+					return true;
+				}
+				if (event.key === 'Enter' && commands[activeSlashIndexRef.current]) {
+					event.preventDefault();
+					chooseSlashCommand(commands[activeSlashIndexRef.current]);
+					return true;
+				}
+				return false;
+			},
+			handlePaste: (view, event) => {
+				const files = Array.from(event.clipboardData?.items ?? [])
+					.map((item) => item.getAsFile?.())
+					.filter(Boolean);
+				if (!files.length) return false;
+				event.preventDefault();
+				void uploadFiles(files, view.state.selection.from);
+				return true;
+			},
+			handleDrop: (view, event) => {
+				const files = Array.from(event.dataTransfer?.files ?? []);
+				if (!files.length) return false;
+				event.preventDefault();
+				const position = view.posAtCoords({ left: event.clientX, top: event.clientY })?.pos
+					?? view.state.selection.from;
+				void uploadFiles(files, position);
+				return true;
+			},
+		},
+	});
+
+	const filteredSlashCommands = slashMenu
+		? slashCommands.filter(({ title, keywords }) => `${title} ${keywords}`.toLowerCase().includes(slashMenu.query))
+		: [];
+	slashMenuRef.current = slashMenu;
+	slashCommandsRef.current = filteredSlashCommands;
+	activeSlashIndexRef.current = Math.min(activeSlashIndex, Math.max(filteredSlashCommands.length - 1, 0));
+
+	useEffect(() => {
+		if (!editor) return;
+		editor.setEditable(editable && !uploadProgress);
+	}, [editor, editable, uploadProgress]);
+
+	useEffect(() => {
+		if (!editor || value === editor.getMarkdown()) return;
+		editor.commands.setContent(value, { contentType: 'markdown', emitUpdate: false });
+	}, [editor, value]);
+
+	function openMediaPicker(kind) {
+		if (!editor || !mediaInputRef.current) return;
+		pendingInsertPosition.current = editor.state.selection.from;
+		mediaInputRef.current.value = '';
+		mediaInputRef.current.accept = kind ? `${kind}/*` : 'image/*,audio/*,video/*';
+		mediaInputRef.current.click();
+	}
+
+	async function uploadFiles(files, insertPosition) {
+		if (!editor) return;
+		const mediaFiles = files.filter((file) => file.type.startsWith('image/') || file.type.startsWith('audio/') || file.type.startsWith('video/'));
+		if (!mediaFiles.length) {
+			setUploadError('Choose image, audio, or video files.');
+			return;
+		}
+		setUploadError('');
+		setSlashMenu(null);
+		setUploadProgress({ completed: 0, total: mediaFiles.length, name: mediaFiles[0].name });
+		const nodes = [];
+		for (let index = 0; index < mediaFiles.length; index += 1) {
+			const file = mediaFiles[index];
+			setUploadProgress({ completed: index, total: mediaFiles.length, name: file.name });
+			try {
+				const path = await uploadMediaFile(file, ownerId, `documents/${documentId}`);
+				nodes.push({
+					type: 'mediaBlock',
+					attrs: {
+						path,
+						mimeType: file.type,
+						kind: file.type.startsWith('image/') ? 'image' : file.type.startsWith('audio/') ? 'audio' : 'video',
+						alt: file.name,
+						caption: '',
+						width: 100,
+					},
+				});
+			} catch (error) {
+				setUploadError(error.message || `Unable to upload ${file.name}.`);
+			}
+		}
+		if (nodes.length) {
+			const safePosition = Math.min(insertPosition, editor.state.doc.content.size);
+			editor.chain().focus().insertContentAt(safePosition, nodes).run();
+		}
+		setUploadProgress(null);
+	}
+
+	function onMediaInputChange(event) {
+		const files = Array.from(event.target.files ?? []);
+		if (files.length) void uploadFiles(files, pendingInsertPosition.current ?? editor?.state.selection.from ?? 1);
+	}
+
+	function chooseSlashCommand(item) {
+		if (!editor || !slashMenu) return;
+		const insertPosition = slashMenu.from;
+		editor.chain().focus().deleteRange({ from: slashMenu.from, to: slashMenu.to }).run();
+		setSlashMenu(null);
+		if (item.mediaKind) {
+			pendingInsertPosition.current = insertPosition;
+			openMediaPicker(item.mediaKind);
+			pendingInsertPosition.current = insertPosition;
+			return;
+		}
+		item.run(editor);
+	}
+
+	function duplicateBlock() {
+		if (!editor || !blockTarget) return;
+		editor.chain().focus().insertContentAt(blockTarget.pos + blockTarget.node.nodeSize, blockTarget.node.toJSON()).run();
+		setBlockMenuOpen(false);
+	}
+
+	function deleteBlock() {
+		if (!editor || !blockTarget) return;
+		editor.chain().focus().deleteRange(safeRange(blockTarget.node, blockTarget.pos)).run();
+		setBlockMenuOpen(false);
+	}
+
+	function turnBlockInto(type, attrs = {}) {
+		if (!editor || !blockTarget) return;
+		const { node, pos } = blockTarget;
+		if (['paragraph', 'heading', 'codeBlock'].includes(type)) {
+			editor.chain().focus().setNodeSelection(pos).setNode(type, attrs).run();
+		} else if (type === 'blockquote') {
+			editor.chain().focus().setNodeSelection(pos).toggleBlockquote().run();
+		} else if (type === 'calloutBlock' || type === 'toggleBlock') {
+			const content = node.isTextblock
+				? [{ type: 'paragraph', content: node.content.toJSON() }]
+				: node.content.size ? node.content.toJSON() : [{ type: 'paragraph' }];
+			const title = type === 'calloutBlock' ? 'Note' : 'Toggle';
+			editor.chain().focus().deleteRange(safeRange(node, pos))
+				.insertContentAt(pos, { type, attrs: { title }, content })
+				.run();
+		}
+		setTurnIntoOpen(false);
+		setBlockMenuOpen(false);
+	}
+
+	function toolbarButton(label, title, action, active = false) {
+		return (
+			<button
+				className={`editor-tool-button${active ? ' is-active' : ''}`}
+				type="button"
+				aria-label={title}
+				title={title}
+				aria-pressed={active}
+				onMouseDown={(event) => event.preventDefault()}
+				onClick={action}
+			>
+				{label}
+			</button>
+		);
+	}
+
+	if (!editor) return <div className="rich-editor-loading" role="status">Loading rich editor…</div>;
+
 	return (
-		<CodeMirror
-			value={value}
-			height={height}
-			theme={pageTheme}
-			extensions={[markdown(), EditorView.lineWrapping, syntaxHighlighting(pageHighlight)]}
-			placeholder="Start writing…"
-			onChange={onChange}
-			editable={editable}
-			aria-label="Markdown content editor"
-			basicSetup={{ lineNumbers: false, foldGutter: false, highlightActiveLine: false, highlightActiveLineGutter: false, autocompletion: true }}
-		/>
+		<div className="rich-editor-shell">
+			<div className="rich-editor-toolbar" role="toolbar" aria-label="Text formatting">
+				<div className="rich-editor-toolbar-group">
+					{toolbarButton(<strong>B</strong>, 'Bold', () => editor.chain().focus().toggleBold().run(), editor.isActive('bold'))}
+					{toolbarButton(<em>I</em>, 'Italic', () => editor.chain().focus().toggleItalic().run(), editor.isActive('italic'))}
+					{toolbarButton(<u>U</u>, 'Underline', () => editor.chain().focus().toggleUnderline().run(), editor.isActive('underline'))}
+					{toolbarButton(<s>S</s>, 'Strikethrough', () => editor.chain().focus().toggleStrike().run(), editor.isActive('strike'))}
+					{toolbarButton(<mark>H</mark>, 'Highlight', () => editor.chain().focus().toggleHighlight().run(), editor.isActive('highlight'))}
+					{toolbarButton('Link', 'Add or edit link', () => {
+						const href = window.prompt('Link URL', editor.getAttributes('link').href || 'https://');
+						if (href === null) return;
+						if (href.trim()) editor.chain().focus().setLink({ href: href.trim() }).run();
+						else editor.chain().focus().unsetLink().run();
+					}, editor.isActive('link'))}
+				</div>
+				<div className="rich-editor-toolbar-group">
+					{toolbarButton('Undo', 'Undo', () => editor.chain().focus().undo().run())}
+					{toolbarButton('Redo', 'Redo', () => editor.chain().focus().redo().run())}
+					<ActionIconButton icon="media" label="Add media" className="button-secondary rich-editor-media-button" onClick={() => openMediaPicker(null)} disabled={!editable || Boolean(uploadProgress)} />
+				</div>
+				<input
+					ref={mediaInputRef}
+					className="media-file-input"
+					type="file"
+					accept="image/*,audio/*,video/*"
+					multiple
+					aria-label="Choose images, audio, or video"
+					tabIndex={-1}
+					onChange={onMediaInputChange}
+				/>
+			</div>
+
+			{uploadProgress && (
+				<div className="rich-editor-upload-status" role="status">
+					<progress max={uploadProgress.total} value={uploadProgress.completed} />
+					<span>Uploading {uploadProgress.name} ({uploadProgress.completed + 1} of {uploadProgress.total})…</span>
+				</div>
+			)}
+			{uploadError && <p className="error rich-editor-upload-error" role="alert">{uploadError}</p>}
+
+			<div className="rich-editor-surface">
+				<EditorContent editor={editor} />
+				<DragHandle
+					editor={editor}
+					nested
+					onNodeChange={({ node, pos }) => {
+						setBlockTarget(node ? { node, pos } : null);
+						if (!node) setBlockMenuOpen(false);
+					}}
+				>
+					<div className="rich-block-handle" contentEditable={false}>
+						<ActionIconButton
+							icon="drag"
+							label="Open block actions or drag to reorder"
+							className="btn-flat"
+							onMouseDown={(event) => event.preventDefault()}
+							onClick={() => setBlockMenuOpen((open) => !open)}
+						/>
+						{blockMenuOpen && blockTarget && (
+							<div className="rich-block-menu" role="menu" aria-label="Block actions">
+								<button type="button" role="menuitem" onClick={duplicateBlock}>Duplicate</button>
+								<button type="button" role="menuitem" onClick={() => setTurnIntoOpen((open) => !open)}>Turn into</button>
+								{turnIntoOpen && (
+									<div className="rich-block-menu-submenu" role="group" aria-label="Turn block into">
+										<button type="button" onClick={() => turnBlockInto('paragraph')}>Text</button>
+										<button type="button" onClick={() => turnBlockInto('heading', { level: 1 })}>Heading 1</button>
+										<button type="button" onClick={() => turnBlockInto('heading', { level: 2 })}>Heading 2</button>
+										<button type="button" onClick={() => turnBlockInto('heading', { level: 3 })}>Heading 3</button>
+										<button type="button" onClick={() => turnBlockInto('blockquote')}>Quote</button>
+										<button type="button" onClick={() => turnBlockInto('codeBlock')}>Code</button>
+										<button type="button" onClick={() => turnBlockInto('calloutBlock')}>Callout</button>
+										<button type="button" onClick={() => turnBlockInto('toggleBlock')}>Toggle</button>
+									</div>
+								)}
+								<button className="is-danger" type="button" role="menuitem" onClick={deleteBlock}>Delete</button>
+							</div>
+						)}
+					</div>
+				</DragHandle>
+			</div>
+
+			{slashMenu && filteredSlashCommands.length > 0 && (
+				<div className="rich-slash-menu" role="listbox" aria-label="Insert block" style={{ left: slashMenu.left, top: slashMenu.top }}>
+					{filteredSlashCommands.map((item, index) => (
+						<button
+							className={index === activeSlashIndex ? 'is-active' : ''}
+							key={item.title}
+							type="button"
+							role="option"
+							aria-selected={index === activeSlashIndex}
+							onMouseDown={(event) => event.preventDefault()}
+							onClick={() => chooseSlashCommand(item)}
+						>
+							<span>{item.title}</span><small>{item.detail}</small>
+						</button>
+					))}
+				</div>
+			)}
+		</div>
 	);
 }
