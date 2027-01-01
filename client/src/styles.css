@@ -1178,6 +1178,7 @@ button:disabled,
 
 .profile-update-required {
 	border-left: 4px solid var(--accent);
+	padding: 10px 12px;
 }
 
 .profile-update-acknowledgement {
