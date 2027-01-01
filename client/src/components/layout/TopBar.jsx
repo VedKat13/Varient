@@ -1,4 +1,4 @@
-import { Children, Fragment, cloneElement, isValidElement } from 'react';
+import { Children, Fragment, cloneElement, isValidElement, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 
 function actionLabel(children) {
@@ -56,7 +56,32 @@ export default function TopBar({
 	status = null,
 	statusLabel = '',
 	onOpenSidebar,
+	onSignOut,
+	signingOut = false,
+	signOutError = '',
 }) {
+	const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+	const profileMenuRef = useRef(null);
+	const profileButtonRef = useRef(null);
+
+	useEffect(() => {
+		if (!profileMenuOpen) return undefined;
+		const closeOnOutsideClick = (event) => {
+			if (!profileMenuRef.current?.contains(event.target)) setProfileMenuOpen(false);
+		};
+		const closeOnEscape = (event) => {
+			if (event.key !== 'Escape') return;
+			setProfileMenuOpen(false);
+			profileButtonRef.current?.focus();
+		};
+		document.addEventListener('pointerdown', closeOnOutsideClick);
+		document.addEventListener('keydown', closeOnEscape);
+		return () => {
+			document.removeEventListener('pointerdown', closeOnOutsideClick);
+			document.removeEventListener('keydown', closeOnEscape);
+		};
+	}, [profileMenuOpen]);
+
 	return (
 		<header className={`topbar${status ? ` topbar--status-${status}` : ''}`}>
 			{statusLabel && <span className="topbar-status-announcement" role="status">{statusLabel}</span>}
@@ -91,12 +116,42 @@ export default function TopBar({
 			</div>
 			<div className="topbar-right">
 				{Children.toArray(actions).flatMap((action, index) => compactAction(action, index))}
-				<Link className="crumb-link topbar-profile-link" to="/profile">
-					<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
-						<circle cx="12" cy="8" r="3.5" />
-						<path d="M5 19.5a7 7 0 0 1 14 0" strokeLinecap="round" />
-					</svg>
-				</Link>
+				<div className="topbar-profile-menu" ref={profileMenuRef}>
+					<button
+						ref={profileButtonRef}
+						className="btn-flat topbar-profile-link"
+						type="button"
+						aria-label="Open profile menu"
+						aria-expanded={profileMenuOpen}
+						aria-controls="topbar-profile-menu"
+						onClick={() => setProfileMenuOpen((open) => !open)}
+					>
+						<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+							<circle cx="12" cy="8" r="3.5" />
+							<path d="M5 19.5a7 7 0 0 1 14 0" strokeLinecap="round" />
+						</svg>
+					</button>
+					{profileMenuOpen && (
+						<nav className="topbar-profile-dropdown" id="topbar-profile-menu" aria-label="Profile options">
+							<Link
+								className="topbar-profile-option"
+								to="/profile"
+								onClick={() => setProfileMenuOpen(false)}
+							>
+								Profile
+							</Link>
+							<button
+								className="topbar-profile-option topbar-profile-logout"
+								type="button"
+								onClick={onSignOut}
+								disabled={signingOut}
+							>
+								{signingOut ? 'Signing out…' : 'Log out'}
+							</button>
+							{signOutError && <p className="error topbar-profile-error" role="alert">{signOutError}</p>}
+						</nav>
+					)}
+				</div>
 			</div>
 
 

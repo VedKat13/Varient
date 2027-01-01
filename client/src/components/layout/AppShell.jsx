@@ -172,15 +172,6 @@ export default function AppShell({
 				<div className="sidebar-footer">
 					<PwaInstallInstructions />
 					<div className="sidebar-email">{session?.user?.name}</div>
-					{signOutError && <p className="error" role="alert">{signOutError}</p>}
-					<button
-						className="btn-flat"
-						type="button"
-						onClick={() => void signOut()}
-						disabled={signingOut}
-					>
-						{signingOut ? 'Signing out…' : 'Sign out'}
-					</button>
 				</div>
 			</aside>
 
@@ -192,6 +183,9 @@ export default function AppShell({
 					status={topBarStatus}
 					statusLabel={topBarStatusLabel}
 					onOpenSidebar={() => setSidebarOpen(true)}
+					onSignOut={() => void signOut()}
+					signingOut={signingOut}
+					signOutError={signOutError}
 				/>
 				{!online && (
 					<div className="offline-banner" role="status">
