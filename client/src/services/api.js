@@ -171,6 +171,7 @@ export async function apiRequest(path, { method = 'GET', body } = {}) {
 				method: normalizedMethod,
 				headers,
 				body: body === undefined ? undefined : JSON.stringify(body),
+				cache: 'no-store',
 			});
 			latencyResponse = response;
 		} catch {
