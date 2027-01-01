@@ -146,7 +146,8 @@ export async function apiRequest(path, { method = 'GET', body } = {}) {
 
 	const userId = sessionData.session?.user?.id;
 	const key = userId ? cacheKey(path, userId) : null;
-	if (normalizedMethod === 'GET' && key) {
+	const cacheableGet = normalizedMethod === 'GET' && key && !path.startsWith('/api/v1/me');
+	if (cacheableGet) {
 		const cached = readCachedResponse(key);
 		if (cached) return cached.data;
 		if (pendingRequests.has(key)) return pendingRequests.get(key);
@@ -200,7 +201,7 @@ export async function apiRequest(path, { method = 'GET', body } = {}) {
 			throw error;
 		}
 
-		if (normalizedMethod === 'GET' && key && (cacheEpochs.get(userId) ?? 0) === requestEpoch) {
+		if (cacheableGet && (cacheEpochs.get(userId) ?? 0) === requestEpoch) {
 			writeCachedResponse(key, result);
 		} else if (userId && isWriteMethod(normalizedMethod, path)) {
 			clearUserCache(userId);
@@ -208,7 +209,7 @@ export async function apiRequest(path, { method = 'GET', body } = {}) {
 		return result;
 	})();
 
-	if (normalizedMethod === 'GET' && key) pendingRequests.set(key, requestPromise);
+	if (cacheableGet) pendingRequests.set(key, requestPromise);
 	try {
 		const result = await requestPromise;
 		const duration = performance.now() - startedAt;
@@ -225,7 +226,7 @@ export async function apiRequest(path, { method = 'GET', body } = {}) {
 		finishRequest(stateKey, { status: 'error', finishedAt: Date.now(), error: error.message });
 		throw error;
 	} finally {
-		if (key) pendingRequests.delete(key);
+		if (cacheableGet) pendingRequests.delete(key);
 	}
 }
 

@@ -98,8 +98,65 @@ test('requireAuth creates a local identity for a new verified Supabase user', as
 		name: 'New User',
 		email: 'new@example.com',
 		emailVerified: true,
+		firstName: null,
+		lastName: null,
+		profileUpdateVersion: null,
 	});
 	assert.equal(request.user.id, 'new-supabase-user');
+});
+
+test('requireAuth blocks incomplete profiles but lets users read requirements and submit completion', async () => {
+	const middleware = createRequireAuth({
+		enforceProfileUpdate: true,
+		supabaseClient: {
+			auth: {
+				async getUser() {
+					return {
+						data: {
+							user: {
+								id: 'existing-user',
+								email: 'person@example.com',
+								email_confirmed_at: '2026-01-01T00:00:00.000Z',
+							},
+						},
+						error: null,
+					};
+				},
+			},
+		},
+		prismaClient: {
+			user: {
+				async findMany() {
+					return [{
+						id: 'existing-user',
+						name: 'Existing User',
+						email: 'person@example.com',
+						emailVerified: true,
+						firstName: null,
+						lastName: null,
+						profileUpdateVersion: null,
+					}];
+				},
+			},
+		},
+	});
+
+	for (const originalUrl of ['/api/v1/projects', '/api/v1/me', '/api/v1/profile']) {
+		const request = { get: () => 'Bearer profile-test-token', originalUrl };
+		const response = createResponse();
+		let nextCalled = false;
+		await middleware(request, response, () => { nextCalled = true; });
+		if (originalUrl === '/api/v1/projects') {
+			assert.equal(response.statusCode, 428);
+			assert.equal(response.body.error.code, 'PROFILE_UPDATE_REQUIRED');
+			assert.deepEqual(response.body.error.details.fields, ['firstName', 'lastName']);
+			assert.equal(nextCalled, false);
+		} else {
+			assert.equal(response.statusCode, undefined);
+			assert.equal(nextCalled, true);
+			assert.equal(request.user.profileUpdateRequired, true);
+		}
+	}
 });
 
 test('requireAuth rejects unverified emails without creating or migrating an identity', async () => {

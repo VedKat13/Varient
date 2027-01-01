@@ -54,6 +54,8 @@ test('GET /api/v1/me returns the authenticated application identity', async () =
 	assert.equal(response.status, 200);
 	assert.deepEqual(await response.json(), {
 		user: { id: userOne, name: 'Test Author' },
+		profileUpdateVersion: 'profile-names-2027-01',
+		requiredProfileFields: ['firstName', 'lastName'],
 	});
 });
 

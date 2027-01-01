@@ -1,9 +1,15 @@
 import { prisma } from '../config/database.js';
 import { supabase } from '../config/supabase.js';
+import {
+	hasRequiredProfileFields,
+	PROFILE_UPDATE_VERSION,
+	REQUIRED_PROFILE_FIELDS,
+} from '../lib/profileRequirements.js';
 
 export function createRequireAuth({
 	prismaClient = prisma,
 	supabaseClient = supabase,
+	enforceProfileUpdate = false,
 } = {}) {
 	return async function requireAuth(request, response, next) {
 		const authorization = request.get('authorization') ?? '';
@@ -63,22 +69,67 @@ export function createRequireAuth({
 			});
 		} else {
 			const metadataName = authUser.user_metadata?.name;
+			const firstName = normalizeProfileName(authUser.user_metadata?.first_name);
+			const lastName = normalizeProfileName(authUser.user_metadata?.last_name);
+			const hasNames = hasRequiredProfileFields({ firstName, lastName });
 			const name = typeof metadataName === 'string' && metadataName.trim()
 				? metadataName.trim()
-				: email;
+				: hasNames ? `${firstName} ${lastName}` : email;
 			appUser = await prismaClient.user.upsert({
 				where: { id: authUser.id },
-				create: { id: authUser.id, name, email, emailVerified: true },
+				create: {
+					id: authUser.id,
+					name,
+					email,
+					emailVerified: true,
+					firstName,
+					lastName,
+					profileUpdateVersion: hasNames ? PROFILE_UPDATE_VERSION : null,
+				},
 				update: { email, emailVerified: true },
 			});
 		}
 
-		request.user = { ...authUser, id: appUser.id, name: appUser.name };
+		const profileUpdateRequired = appUser.profileUpdateVersion !== PROFILE_UPDATE_VERSION
+			|| !hasRequiredProfileFields(appUser);
+		request.user = {
+			...authUser,
+			id: appUser.id,
+			name: appUser.name,
+			firstName: appUser.firstName,
+			lastName: appUser.lastName,
+			profileUpdateRequired,
+			profileUpdateVersion: appUser.profileUpdateVersion,
+		};
+		if (enforceProfileUpdate && profileUpdateRequired && !isProfileUpdateExempt(request.originalUrl)) {
+			response.status(428).json({
+				error: {
+					code: 'PROFILE_UPDATE_REQUIRED',
+					message: 'Update your first and last name to continue.',
+					details: {
+						version: PROFILE_UPDATE_VERSION,
+						fields: REQUIRED_PROFILE_FIELDS,
+					},
+				},
+			});
+			return;
+		}
 		next();
 	};
 }
 
-export const requireAuth = createRequireAuth();
+export const requireAuth = createRequireAuth({ enforceProfileUpdate: true });
+
+function normalizeProfileName(value) {
+	if (typeof value !== 'string') return null;
+	const name = value.trim();
+	return name && name.length <= 50 && !/[\u0000-\u001f\u007f]/.test(name) ? name : null;
+}
+
+function isProfileUpdateExempt(originalUrl = '') {
+	const path = originalUrl.split('?', 1)[0];
+	return path === '/api/v1/me' || path === '/api/v1/profile';
+}
 
 function sendUnauthenticated(response) {
 	response.status(401).json({

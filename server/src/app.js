@@ -8,6 +8,8 @@ import { requestTimingMiddleware } from './lib/requestTiming.js';
 import { createDocumentRouter } from './routes/documents.js';
 import { createProjectRouter } from './routes/projects.js';
 import { createCatchRouter } from './routes/catch.js';
+import { createProfileRouter } from './routes/profile.js';
+import { PROFILE_UPDATE_VERSION, REQUIRED_PROFILE_FIELDS } from './lib/profileRequirements.js';
 
 export function createApp({
 	prismaClient = prisma,
@@ -45,9 +47,20 @@ export function createApp({
 	});
 
 	app.get('/api/v1/me', authMiddleware, (request, response) => {
-		response.json({ user: { id: request.user.id, name: request.user.name } });
+		response.json({
+			user: {
+				id: request.user.id,
+				name: request.user.name,
+				firstName: request.user.firstName,
+				lastName: request.user.lastName,
+			},
+			profileUpdateRequired: request.user.profileUpdateRequired,
+			profileUpdateVersion: PROFILE_UPDATE_VERSION,
+			requiredProfileFields: REQUIRED_PROFILE_FIELDS,
+		});
 	});
 
+	app.use('/api/v1/profile', createProfileRouter(prismaClient, authMiddleware));
 	app.use('/api/v1/projects', createProjectRouter(prismaClient, authMiddleware));
 	app.use('/api/v1/catch', createCatchRouter(prismaClient, authMiddleware));
 	app.use('/api/v1', createDocumentRouter(prismaClient, authMiddleware));

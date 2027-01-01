@@ -1121,13 +1121,93 @@ button:disabled,
 
 .auth-password-control {
 	display: grid;
-	grid-template-columns: minmax(0, 1fr) auto;
-	gap: 10px;
+	grid-template-columns: minmax(0, 1fr) 44px;
+	gap: 8px;
 	align-items: center;
 }
 
-.auth-password-control button {
+.auth-password-control input {
+	min-width: 0;
+}
+
+.auth-password-toggle {
+	width: 44px;
+	min-width: 44px;
 	min-height: 40px;
+	height: 40px;
+	margin: 0;
+	padding: 0;
+}
+
+.auth-password-toggle::before,
+.auth-password-toggle::after {
+	display: none;
+}
+
+.auth-password-toggle svg {
+	width: 19px;
+	height: 19px;
+}
+
+.auth-password-requirements {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 4px 12px;
+	margin: -6px 0 2px;
+	padding: 0;
+	color: var(--text-muted);
+	font-size: 0.78rem;
+	list-style: none;
+}
+
+.auth-password-requirements li {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+}
+
+.auth-password-requirements li.is-satisfied {
+	color: var(--added-fg);
+}
+
+.auth-name-fields {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 12px;
+}
+
+.profile-update-required {
+	border-left: 4px solid var(--accent);
+}
+
+.profile-update-acknowledgement {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	color: var(--text-secondary);
+	font-size: 0.88rem;
+	letter-spacing: normal;
+	text-transform: none;
+}
+
+.profile-update-acknowledgement input {
+	width: 18px;
+	min-height: 18px;
+	height: 18px;
+	margin: 0;
+	accent-color: var(--accent);
+	flex: 0 0 auto;
+}
+
+@media (max-width: 420px) {
+	.auth-password-requirements {
+		grid-template-columns: 1fr;
+	}
+
+	.auth-name-fields {
+		grid-template-columns: 1fr;
+		gap: 10px;
+	}
 }
 
 .brand-wordmark {

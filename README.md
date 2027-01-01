@@ -102,6 +102,8 @@ For a database that already has content, stop the app, back up the database, the
 
 In Supabase, require email confirmation and add `/auth/callback` and `/reset-password` on your site's address to the redirect URLs. Email to people outside your Supabase team needs custom SMTP.
 
+Existing accounts without separate first and last names are asked once to complete those fields and acknowledge the profile update before accessing the app. New signups provide both fields during registration. Profile completion is stored in the application database by update version; future mandatory profile changes should bump that version and explicitly list the newly required fields.
+
 Run the server tests with `npm test --workspace=@varient/server`.
 
 ## Deploy to Vercel

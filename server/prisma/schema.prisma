@@ -7,15 +7,18 @@ datasource db {
 }
 
 model User {
-  id            String   @id
-  name          String
-  email         String   @unique
-  emailVerified Boolean  @default(false) @map("email_verified")
-  image         String?
-  createdAt     DateTime @default(now()) @map("created_at")
-  updatedAt     DateTime @updatedAt @map("updated_at")
+  id                   String   @id
+  name                 String
+  email                String   @unique
+  emailVerified        Boolean  @default(false) @map("email_verified")
+  firstName            String?  @map("first_name")
+  lastName             String?  @map("last_name")
+  profileUpdateVersion String?  @map("profile_update_version")
+  image                String?
+  createdAt            DateTime @default(now()) @map("created_at")
+  updatedAt            DateTime @updatedAt @map("updated_at")
 
-  projects Project[]
+  projects   Project[]
   catchItems CatchItem[]
 
   @@map("users")

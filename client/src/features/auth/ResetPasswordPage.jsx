@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useSupabaseSession } from '../../hooks/useSupabaseSession.js';
 import { clearPasswordRecoverySession, hasPasswordRecoverySession, supabase } from '../../lib/supabase.js';
+import PasswordInput from './PasswordInput.jsx';
+import PasswordRequirements, { getPasswordIssues } from './PasswordRequirements.jsx';
 
 export default function ResetPasswordPage() {
 	const navigate = useNavigate();
@@ -9,7 +11,6 @@ export default function ResetPasswordPage() {
 	const [recoveryReady, setRecoveryReady] = useState(hasPasswordRecoverySession);
 	const [password, setPassword] = useState('');
 	const [confirmPassword, setConfirmPassword] = useState('');
-	const [showPassword, setShowPassword] = useState(false);
 	const [error, setError] = useState('');
 	const [submitting, setSubmitting] = useState(false);
 
@@ -23,6 +24,11 @@ export default function ResetPasswordPage() {
 		setError('');
 		if (password !== confirmPassword) {
 			setError('The passwords do not match.');
+			return;
+		}
+		const passwordIssues = getPasswordIssues(password);
+		if (passwordIssues.length) {
+			setError(`Password must include: ${passwordIssues.join(', ').toLowerCase()}.`);
 			return;
 		}
 		setSubmitting(true);
@@ -59,16 +65,22 @@ export default function ResetPasswordPage() {
 				<form className="stack" onSubmit={updatePassword}>
 					<label>
 						New password
-						<span className="auth-password-control">
-							<input type={showPassword ? 'text' : 'password'} autoComplete="new-password" value={password} onChange={(event) => setPassword(event.target.value)} minLength={8} required />
-							<button className="button-secondary" type="button" aria-pressed={showPassword} onClick={() => setShowPassword((visible) => !visible)}>
-								{showPassword ? 'Hide' : 'Show'}
-							</button>
-						</span>
+						<PasswordInput
+							id="new-password"
+							autoComplete="new-password"
+							value={password}
+							onChange={(event) => setPassword(event.target.value)}
+						/>
 					</label>
+					<PasswordRequirements password={password} />
 					<label>
 						Confirm new password
-						<input type={showPassword ? 'text' : 'password'} autoComplete="new-password" value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} minLength={8} required />
+						<PasswordInput
+							id="confirm-new-password"
+							autoComplete="new-password"
+							value={confirmPassword}
+							onChange={(event) => setConfirmPassword(event.target.value)}
+						/>
 					</label>
 					{error && <p className="error" role="alert">{error}</p>}
 					<button type="submit" disabled={submitting}>

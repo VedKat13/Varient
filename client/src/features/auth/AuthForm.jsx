@@ -3,14 +3,17 @@ import { Link, useNavigate } from 'react-router-dom';
 import { useSupabaseSession } from '../../hooks/useSupabaseSession.js';
 import { supabase } from '../../lib/supabase.js';
 import DocumentBranchStory from '../../components/DocumentBranchStory.jsx';
+import PasswordInput from './PasswordInput.jsx';
+import PasswordRequirements, { getPasswordIssues } from './PasswordRequirements.jsx';
 
 export default function AuthForm({ mode }) {
 	const navigate = useNavigate();
 	const { session, isPending, error: sessionError } = useSupabaseSession();
-	const [name, setName] = useState('');
+	const [firstName, setFirstName] = useState('');
+	const [lastName, setLastName] = useState('');
 	const [email, setEmail] = useState('');
 	const [password, setPassword] = useState('');
-	const [showPassword, setShowPassword] = useState(false);
+	const [confirmPassword, setConfirmPassword] = useState('');
 	const [error, setError] = useState('');
 	const [notice, setNotice] = useState('');
 	const [submitting, setSubmitting] = useState(false);
@@ -24,15 +27,33 @@ export default function AuthForm({ mode }) {
 		event.preventDefault();
 		setError('');
 		setNotice('');
+		if (isSignup) {
+			const passwordIssues = getPasswordIssues(password);
+			if (passwordIssues.length) {
+				setError(`Password must include: ${passwordIssues.join(', ').toLowerCase()}.`);
+				return;
+			}
+			if (password !== confirmPassword) {
+				setError('The passwords do not match.');
+				return;
+			}
+		}
 		setSubmitting(true);
 
 		try {
 			if (isSignup) {
+				const trimmedFirstName = firstName.trim();
+				const trimmedLastName = lastName.trim();
+				const name = `${trimmedFirstName} ${trimmedLastName}`;
 				const { data, error: signupError } = await supabase.auth.signUp({
 					email,
 					password,
 					options: {
-						data: { name },
+						data: {
+							name,
+							first_name: trimmedFirstName,
+							last_name: trimmedLastName,
+						},
 						emailRedirectTo: `${window.location.origin}/auth/callback`,
 					},
 				});
@@ -74,10 +95,16 @@ export default function AuthForm({ mode }) {
 				<p className="muted">{isSignup ? 'Start organizing your ideas.' : 'Sign in to continue to your projects.'}</p>
 				<form className="stack" onSubmit={handleSubmit}>
 					{isSignup && (
-						<label>
-							Name
-							<input autoComplete="name" value={name} onChange={(event) => setName(event.target.value)} required maxLength={100} />
-						</label>
+						<div className="auth-name-fields">
+							<label>
+								First name
+								<input autoComplete="given-name" value={firstName} onChange={(event) => setFirstName(event.target.value)} required maxLength={50} />
+							</label>
+							<label>
+								Last name
+								<input autoComplete="family-name" value={lastName} onChange={(event) => setLastName(event.target.value)} required maxLength={50} />
+							</label>
+						</div>
 					)}
 					<label>
 						Email
@@ -85,13 +112,27 @@ export default function AuthForm({ mode }) {
 					</label>
 					<label>
 						Password
-						<span className="auth-password-control">
-							<input autoComplete={isSignup ? 'new-password' : 'current-password'} type={showPassword ? 'text' : 'password'} value={password} onChange={(event) => setPassword(event.target.value)} minLength={8} required />
-							<button className="button-secondary" type="button" aria-pressed={showPassword} onClick={() => setShowPassword((visible) => !visible)}>
-								{showPassword ? 'Hide' : 'Show'}
-							</button>
-						</span>
+						<PasswordInput
+							id="password"
+							autoComplete={isSignup ? 'new-password' : 'current-password'}
+							value={password}
+							onChange={(event) => setPassword(event.target.value)}
+						/>
 					</label>
+					{isSignup && (
+						<>
+							<PasswordRequirements password={password} />
+							<label>
+								Confirm password
+								<PasswordInput
+									id="confirm-password"
+									autoComplete="new-password"
+									value={confirmPassword}
+									onChange={(event) => setConfirmPassword(event.target.value)}
+								/>
+							</label>
+						</>
+					)}
 					{sessionError && <p className="error" role="alert">{sessionError.message}</p>}
 					{error && <p className="error" role="alert">{error}</p>}
 					{notice && (
