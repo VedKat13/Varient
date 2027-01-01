@@ -1,15 +1,21 @@
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
-import test from 'node:test';
+import { after, test } from 'node:test';
 import { completeMerge, previewMerge } from '../src/services/merges.js';
+import { setContentStorageAdapter } from '../src/services/contentStore.js';
 import { classifyHeads, findMergeBases } from '../src/vcs/mergeBase.js';
 import { assembleMergeRegions, mergeText } from '../src/vcs/mergeText.js';
+import { createMemoryContentStorage } from './helpers/contentStorage.js';
 
 const userId = 'user-merge';
 const documentId = 'document-merge';
 const baseId = '10000000-0000-4000-8000-000000000001';
 const targetHeadId = '10000000-0000-4000-8000-000000000002';
 const sourceHeadId = '10000000-0000-4000-8000-000000000003';
+const contentStorage = createMemoryContentStorage();
+setContentStorageAdapter(contentStorage.adapter);
+
+after(() => setContentStorageAdapter(null));
 
 test('finds a deterministic best common ancestor in a commit DAG', () => {
 	const graph = new Map([
@@ -174,8 +180,8 @@ test('previews dirty source and target draft flags without hiding merge blockers
 	assert.equal(preview.target.dirty, false);
 	assert.equal(preview.source.dirty, false);
 
-	prisma.state.target.draftContent = 'target uncommitted edit';
-	prisma.state.source.draftContent = 'source uncommitted edit';
+	prisma.state.target.draftContentHash = contentStorage.store(userId, 'target uncommitted edit');
+	prisma.state.source.draftContentHash = contentStorage.store(userId, 'source uncommitted edit');
 	preview = await previewMerge(prisma.client, userId, documentId, {
 		sourceBranchName: 'feature',
 		targetBranchName: 'main',
@@ -216,12 +222,12 @@ test('previews and creates a two-parent merge commit without changing the source
 
 	assert.equal(result.commit.firstParentId, targetHeadId);
 	assert.equal(result.commit.secondParentId, sourceHeadId);
-	assert.equal(result.commit.content, preview.content);
+	assert.equal(result.commit.contentHash, contentStorage.store(userId, preview.content));
 	assert.equal(result.commit.hash, createHash('sha256').update(preview.content, 'utf8').digest('hex'));
-	assert.equal(prisma.state.commits[0].content, 'one\ntwo\nthree');
-	assert.equal(prisma.state.commits[1].content, 'one\nTWO\nthree');
+	assert.equal(prisma.state.commits[0].contentHash, contentStorage.store(userId, 'one\ntwo\nthree'));
+	assert.equal(prisma.state.commits[1].contentHash, contentStorage.store(userId, 'one\nTWO\nthree'));
 	assert.equal(prisma.state.target.headCommitId, result.commit.id);
-	assert.equal(prisma.state.target.draftContent, preview.content);
+	assert.equal(prisma.state.target.draftContentHash, contentStorage.store(userId, preview.content));
 	assert.deepEqual(prisma.state.source, sourceBefore);
 	assert.equal(prisma.state.commits.length, 4);
 });
@@ -239,7 +245,7 @@ test('rejects stale merge heads and target drafts without persisting commits', a
 		}),
 		(error) => error.code === 'MERGE_HEAD_CONFLICT',
 	);
-	prisma.state.target.draftContent = 'unsaved edit';
+	prisma.state.target.draftContentHash = contentStorage.store(userId, 'unsaved edit');
 	await assert.rejects(
 		completeMerge(prisma.client, userId, 'Author', documentId, {
 			sourceBranchName: 'feature',
@@ -318,8 +324,8 @@ test('requires a whole-document resolution when multiple common bases conflict',
 			...makeCommit(sourceHeadId, 'root\nB\nsource', baseA, 'branch-feature'),
 			secondParentId: baseB,
 		});
-	prisma.state.target.draftContent = 'root\nA\ntarget';
-	prisma.state.source.draftContent = 'root\nB\nsource';
+	prisma.state.target.draftContentHash = contentStorage.store(userId, 'root\nA\ntarget');
+	prisma.state.source.draftContentHash = contentStorage.store(userId, 'root\nB\nsource');
 
 	const preview = await previewMerge(prisma.client, userId, documentId, {
 		sourceBranchName: 'feature',
@@ -348,10 +354,12 @@ test('rejects commit parents outside the document and does not create a commit',
 
 function createMergePrisma({ targetContent, sourceContent, changeSourceHeadOnLock = false } = {}) {
 	const updatedAt = new Date('2026-03-01T00:00:00.000Z');
+	const targetDraftContent = targetContent ?? 'one\nTWO\nthree';
+	const sourceDraftContent = sourceContent ?? 'one\ntwo\nthree\nFOUR';
 	const document = {
 		id: documentId,
 		projectId: 'project-merge',
-		draftContent: targetContent ?? 'one\nTWO\nthree',
+		draftContentHash: contentStorage.store(userId, targetDraftContent),
 		updatedAt,
 		ownerId: userId,
 	};
@@ -359,7 +367,7 @@ function createMergePrisma({ targetContent, sourceContent, changeSourceHeadOnLoc
 		id: 'branch-main',
 		documentId,
 		name: 'main',
-		draftContent: document.draftContent,
+		draftContentHash: document.draftContentHash,
 		updatedAt,
 		headCommitId: targetHeadId,
 	};
@@ -367,7 +375,7 @@ function createMergePrisma({ targetContent, sourceContent, changeSourceHeadOnLoc
 		id: 'branch-feature',
 		documentId,
 		name: 'feature',
-		draftContent: sourceContent ?? 'one\ntwo\nthree\nFOUR',
+		draftContentHash: contentStorage.store(userId, sourceDraftContent),
 		updatedAt,
 		headCommitId: sourceHeadId,
 	};
@@ -448,10 +456,11 @@ function createMergePrisma({ targetContent, sourceContent, changeSourceHeadOnLoc
 }
 
 function makeCommit(id, content, firstParentId, branchId = 'branch-base') {
+	const contentHash = contentStorage.store(userId, content);
 	return {
 		id,
 		branchId,
-		content,
+		contentHash,
 		hash: createHash('sha256').update(content, 'utf8').digest('hex'),
 		message: id,
 		authorId: userId,

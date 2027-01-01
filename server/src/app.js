@@ -16,6 +16,7 @@ export function createApp({
 	authMiddleware = requireAuth,
 	databaseCheck = checkDatabase,
 	serveClient = false,
+	catchServices = {},
 } = {}) {
 	const app = express();
 	const standardJsonParser = express.json({ limit: '1mb' });
@@ -63,7 +64,7 @@ export function createApp({
 
 	app.use('/api/v1/profile', createProfileRouter(prismaClient, authMiddleware));
 	app.use('/api/v1/projects', createProjectRouter(prismaClient, authMiddleware));
-	app.use('/api/v1/catch', createCatchRouter(prismaClient, authMiddleware));
+	app.use('/api/v1/catch', createCatchRouter(prismaClient, authMiddleware, catchServices));
 	app.use('/api/v1', createDocumentRouter(prismaClient, authMiddleware));
 	if (serveClient) {
 		const clientOutputDirectory = resolve(dirname(fileURLToPath(import.meta.url)), '../../public');

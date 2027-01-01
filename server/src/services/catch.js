@@ -67,12 +67,12 @@ async function readItems(redis, userId, now) {
 		.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt) || b.id.localeCompare(a.id));
 }
 
-export async function listCatchItems(_prisma, userId, now = new Date()) {
-	const redis = await getRedisClient();
+export async function listCatchItems(_prisma, userId, now = new Date(), redisClientProvider = getRedisClient) {
+	const redis = await redisClientProvider();
 	return readItems(redis, userId, now.getTime());
 }
 
-export async function createCatchItem(_prisma, userId, input, now = new Date()) {
+export async function createCatchItem(_prisma, userId, input, now = new Date(), redisClientProvider = getRedisClient) {
 	const body = requireObjectBody(input);
 	validateAllowedFields(body, ['content']);
 	if (typeof body.content !== 'string' || body.content.length === 0) {
@@ -86,7 +86,7 @@ export async function createCatchItem(_prisma, userId, input, now = new Date()) 
 	const expiresAt = new Date(now.getTime() + CATCH_LIFETIME_MS);
 	const id = randomUUID();
 	const item = { id, userId, content: body.content, createdAt, expiresAt };
-	const redis = await getRedisClient();
+	const redis = await redisClientProvider();
 	const created = await timedRedisCall(() => redis.eval(createItemScript, {
 		keys: [userIndexKey(userId), itemKey(userId, id)],
 		arguments: [
@@ -108,8 +108,8 @@ export async function createCatchItem(_prisma, userId, input, now = new Date()) 
 	return item;
 }
 
-export async function deleteCatchItem(_prisma, userId, itemId) {
-	const redis = await getRedisClient();
+export async function deleteCatchItem(_prisma, userId, itemId, redisClientProvider = getRedisClient) {
+	const redis = await redisClientProvider();
 	const deleted = await timedRedisCall(() => redis.eval(deleteItemScript, {
 		keys: [userIndexKey(userId), itemKey(userId, itemId)],
 		arguments: [itemId],

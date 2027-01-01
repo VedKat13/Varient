@@ -6,6 +6,11 @@ import { recordExternalTiming } from '../lib/requestTiming.js';
 
 export const CONTENT_BUCKET = process.env.SUPABASE_STORAGE_BUCKET?.trim() || 'varient-content';
 let serviceClient;
+let contentStorageAdapter = null;
+
+export function setContentStorageAdapter(adapter = null) {
+	contentStorageAdapter = adapter;
+}
 
 export function getServiceSupabaseClient() {
 	if (serviceClient) return serviceClient;
@@ -29,6 +34,7 @@ function contentPath(ownerId, hash) {
 }
 
 export async function storeContent(ownerId, content) {
+	if (contentStorageAdapter) return contentStorageAdapter.storeContent(ownerId, content);
 	const hash = hashContent(content);
 	const startedAt = performance.now();
 	try {
@@ -46,6 +52,11 @@ export async function storeContent(ownerId, content) {
 export async function readContent(ownerId, hash) {
 	if (typeof hash !== 'string' || !/^[a-f0-9]{64}$/.test(hash)) {
 		throw new Error('Document content hash is missing or invalid.');
+	}
+	if (contentStorageAdapter) {
+		const content = await contentStorageAdapter.readContent(ownerId, hash);
+		if (hashContent(content) !== hash) throw new Error('Stored document content failed its SHA-256 check.');
+		return content;
 	}
 	const startedAt = performance.now();
 	try {

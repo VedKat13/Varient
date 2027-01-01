@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { after, before, beforeEach, test } from 'node:test';
 import { createApp } from '../src/app.js';
+import { createCatchItem, deleteCatchItem, listCatchItems } from '../src/services/catch.js';
+import { hashContent, setContentStorageAdapter } from '../src/services/contentStore.js';
 
 const userOne = 'user-one';
 const userTwo = 'user-two';
@@ -18,11 +20,30 @@ const otherCommitId = '3214e945-8658-48dd-a563-77710186ae95';
 let server;
 let baseUrl;
 let store;
+let contentValues;
 
 before(async () => {
+	contentValues = new Map();
+	setContentStorageAdapter({
+		async storeContent(ownerId, content) {
+			const hash = hashContent(content);
+			contentValues.set(`${ownerId}:${hash}`, content);
+			return hash;
+		},
+		async readContent(ownerId, hash) {
+			const content = contentValues.get(`${ownerId}:${hash}`);
+			if (content === undefined) throw new Error('Test content was not stored.');
+			return content;
+		},
+	});
 	store = createMemoryPrisma();
 	const app = createApp({
 		prismaClient: store.prisma,
+		catchServices: {
+			listCatchItems: (prisma, userId) => listCatchItems(prisma, userId, new Date(), async () => store.redis),
+			createCatchItem: (prisma, userId, input) => createCatchItem(prisma, userId, input, new Date(), async () => store.redis),
+			deleteCatchItem: (prisma, userId, itemId) => deleteCatchItem(prisma, userId, itemId, async () => store.redis),
+		},
 		authMiddleware(request, response, next) {
 			const userId = request.headers['x-test-user'];
 			if (!userId) {
@@ -47,6 +68,7 @@ beforeEach(() => store.reset());
 after(async () => {
 	server.close();
 	await once(server, 'close');
+	setContentStorageAdapter(null);
 });
 
 test('GET /api/v1/me returns the authenticated application identity', async () => {
@@ -200,7 +222,7 @@ test('PATCH /api/v1/documents/:documentId rejects stale versions without overwri
 	const body = await response.json();
 	assert.equal(body.error.code, 'VERSION_CONFLICT');
 	assert.equal(body.error.latestDocument.content, 'newer draft');
-	assert.equal(store.documents.find(({ id }) => id === documentId).draftContent, 'newer draft');
+	assert.equal(store.documents.find(({ id }) => id === documentId).draftContentHash, hashContent('newer draft'));
 });
 
 test('PATCH /api/v1/documents/:documentId requires an ISO expectedUpdatedAt version', async () => {
@@ -239,7 +261,7 @@ test('POST /api/v1/documents/:documentId/commits snapshots and advances the main
 
 	assert.equal(response.status, 201);
 	const { commit, branch, document } = await response.json();
-	assert.equal(commit.content, 'second draft');
+	assert.equal(commit.contentHash, hashContent('second draft'));
 	assert.equal(commit.hash, '1ce9e32decef149ee133b06654372c1a59776e453cdb1da5835434d81b9bae6e');
 	assert.equal(commit.message, 'Save draft');
 	assert.equal(commit.authorId, userOne);
@@ -289,7 +311,7 @@ test('POST restore blocks overwriting uncommitted draft changes and exposes hasU
 	});
 	assert.equal(blockedRestore.status, 409);
 	assert.equal((await blockedRestore.json()).error.code, 'RESTORE_DIRTY_DRAFT');
-	assert.equal(store.branches.find(({ name }) => name === 'main').draftContent, 'uncommitted draft');
+	assert.equal(store.branches.find(({ name }) => name === 'main').draftContentHash, hashContent('uncommitted draft'));
 	assert.equal(store.commits.length, 3);
 
 	const commitResponse = await request(`/api/v1/documents/${documentId}/commits`, {
@@ -434,14 +456,14 @@ test('POST restore creates a new commit from a previous snapshot', async () => {
 	assert.equal(response.status, 201);
 	const { commit, branch, document, restoredFrom } = await response.json();
 	assert.notEqual(commit.id, earlierCommitId);
-	assert.equal(commit.content, 'older content');
+	assert.equal(commit.contentHash, hashContent('older content'));
 	assert.equal(commit.hash, '56dca43205cd394ca8418f4e32d196eddc1e7298f51911ebab688efb580d5230');
 	assert.equal(commit.message, 'Restore 56dca43205cd');
 	assert.equal(commit.firstParentId, initialCommitId);
 	assert.equal(restoredFrom, earlierCommitId);
 	assert.equal(branch.headCommitId, commit.id);
 	assert.equal(document.content, 'older content');
-	assert.equal(store.commits.find(({ id }) => id === earlierCommitId).content, 'older content');
+	assert.equal(store.commits.find(({ id }) => id === earlierCommitId).contentHash, hashContent('older content'));
 	assert.equal(store.commits.length, 4);
 });
 
@@ -453,7 +475,7 @@ test('POST restore rejects stale drafts and snapshots from other users', async (
 	});
 	assert.equal(response.status, 409);
 	assert.equal(store.commits.length, 3);
-	assert.equal(store.documents.find(({ id }) => id === documentId).draftContent, 'first draft');
+	assert.equal(store.documents.find(({ id }) => id === documentId).draftContentHash, hashContent('first draft'));
 
 	response = await request(`/api/v1/documents/${documentId}/commits/${otherCommitId}/restore`, {
 		method: 'POST',
@@ -589,7 +611,7 @@ test('PATCH /api/v1/documents/:documentId updates owned documents only', async (
 	assert.equal(response.status, 200);
 	const { document: updated } = await response.json();
 	assert.equal(updated.content, 'approved');
-	assert.equal(store.branches.find(({ id }) => id === branchId).draftContent, 'approved');
+	assert.equal(store.branches.find(({ id }) => id === branchId).draftContentHash, hashContent('approved'));
 
 	response = await request(`/api/v1/documents/${documentId}`, {
 		method: 'PATCH',
@@ -597,7 +619,7 @@ test('PATCH /api/v1/documents/:documentId updates owned documents only', async (
 		body: { content: 'unauthorized', expectedUpdatedAt: updated.updatedAt },
 	});
 	assert.equal(response.status, 404);
-	assert.equal(store.documents.find(({ id }) => id === documentId).draftContent, 'approved');
+	assert.equal(store.documents.find(({ id }) => id === documentId).draftContentHash, hashContent('approved'));
 
 	response = await request(`/api/v1/documents/${documentId}`, {
 		method: 'PATCH',
@@ -641,7 +663,7 @@ test('branch endpoints create branches from owned snapshots and enforce document
 	assert.equal(branch.createdFromCommitId, earlierCommitId);
 	assert.equal(branch.createdFromCommit.branch.name, 'main');
 	assert.equal(branch.createdFromBranch.name, 'main');
-	assert.equal(branch.headCommit.content, 'older content');
+	assert.equal(branch.headCommit.hash, '56dca43205cd394ca8418f4e32d196eddc1e7298f51911ebab688efb580d5230');
 	assert.equal(store.commits.length, 3);
 
 	response = await request(`/api/v1/documents/${documentId}/branches`, {
@@ -713,7 +735,7 @@ test('branch drafts and commits advance only the selected branch head', async ()
 	assert.equal(savedDraft.status, 200);
 	const { document: featureDraft } = await savedDraft.json();
 	assert.equal(featureDraft.content, 'feature-only draft');
-	assert.equal(store.branches.find(({ name }) => name === 'main').draftContent, 'first draft');
+	assert.equal(store.branches.find(({ name }) => name === 'main').draftContentHash, hashContent('first draft'));
 
 	const committed = await request(`/api/v1/documents/${documentId}/commits`, {
 		method: 'POST',
@@ -729,7 +751,7 @@ test('branch drafts and commits advance only the selected branch head', async ()
 	assert.equal(commit.firstParentId, forkBranch.headCommitId);
 	assert.equal(store.branches.find(({ name }) => name === 'feature').headCommitId, commit.id);
 	assert.equal(store.branches.find(({ name }) => name === 'main').headCommitId, initialCommitId);
-	assert.equal(store.documents.find(({ id }) => id === documentId).draftContent, 'first draft');
+	assert.equal(store.documents.find(({ id }) => id === documentId).draftContentHash, hashContent('first draft'));
 });
 
 test('branching from a branch commit keeps that commit as head and comparisons cross branches', async () => {
@@ -956,12 +978,59 @@ async function request(path, { method = 'GET', userId, body, rawBody } = {}) {
 	});
 }
 
+function createMemoryRedis(catchItems) {
+	return {
+		async zRangeByScore(indexKey, minimum) {
+			const userId = indexKey.slice('varient:catch:user:'.length);
+			const now = Number(minimum.replace(/^\(/, ''));
+			return catchItems
+				.filter((item) => item.userId === userId && new Date(item.expiresAt).getTime() > now)
+				.map(({ id }) => id);
+		},
+		async mGet(keys) {
+			return keys.map((key) => {
+				const itemId = key.slice(key.lastIndexOf(':') + 1);
+				const item = catchItems.find(({ id }) => id === itemId);
+				return item ? JSON.stringify(item) : null;
+			});
+		},
+		async eval(script, { keys, arguments: args }) {
+			if (script.includes('ZREMRANGEBYSCORE')) {
+				const userId = keys[0].slice('varient:catch:user:'.length);
+				const now = Number(args[0]);
+				const activeCount = catchItems.filter((item) => item.userId === userId
+					&& new Date(item.expiresAt).getTime() > now).length;
+				if (activeCount >= Number(args[1])) return 0;
+				catchItems.push(JSON.parse(args[4]));
+				return 1;
+			}
+			if (script.includes("redis.call('EXISTS'")) {
+				const itemId = args[0];
+				const index = catchItems.findIndex((item) => item.id === itemId
+					&& keys[0] === `varient:catch:user:${item.userId}`);
+				if (index < 0) return 0;
+				catchItems.splice(index, 1);
+				return 1;
+			}
+			if (script.includes("redis.call('ZRANGE'")) {
+				const prefix = args[0];
+				for (let index = catchItems.length - 1; index >= 0; index -= 1) {
+					if (prefix.endsWith(`${catchItems[index].userId}:`)) catchItems.splice(index, 1);
+				}
+				return 0;
+			}
+			throw new Error('Unsupported memory Redis script in API test.');
+		},
+	};
+}
+
 function createMemoryPrisma() {
 	const projects = [];
 	const documents = [];
 	const branches = [];
 	const commits = [];
 	const catchItems = [];
+	const redis = createMemoryRedis(catchItems);
 	const projectMatches = (project, where = {}) =>
 		(!where.id || project.id === where.id)
 		&& (!where.ownerId || project.ownerId === where.ownerId)
@@ -1217,21 +1286,28 @@ function createMemoryPrisma() {
 	}
 
 	const reset = () => {
+		contentValues.clear();
 		const updatedAt = new Date('2026-01-01T00:00:00.000Z');
+		const firstDraftHash = hashContent('first draft');
+		const olderContentHash = hashContent('older content');
+		const privateContentHash = hashContent('secret');
+		contentValues.set(`${userOne}:${firstDraftHash}`, 'first draft');
+		contentValues.set(`${userOne}:${olderContentHash}`, 'older content');
+		contentValues.set(`${userTwo}:${privateContentHash}`, 'secret');
 		projects.splice(0, projects.length,
 			{ id: projectId, ownerId: userOne, name: 'Project one', description: null, createdAt: new Date() },
 			{ id: otherProjectId, ownerId: userTwo, name: 'Project two', description: null, createdAt: new Date() });
 		documents.splice(0, documents.length,
-			{ id: documentId, projectId, name: 'Design', draftContent: 'first draft', updatedAt },
-			{ id: otherDocumentId, projectId: otherProjectId, name: 'Private', draftContent: 'secret', updatedAt });
+			{ id: documentId, projectId, name: 'Design', draftContentHash: firstDraftHash, updatedAt },
+			{ id: otherDocumentId, projectId: otherProjectId, name: 'Private', draftContentHash: privateContentHash, updatedAt });
 		branches.splice(0, branches.length,
-			{ id: branchId, documentId, name: 'main', draftContent: 'first draft', updatedAt, headCommitId: initialCommitId },
-			{ id: otherBranchId, documentId: otherDocumentId, name: 'main', draftContent: 'secret', updatedAt, headCommitId: otherCommitId });
+			{ id: branchId, documentId, name: 'main', draftContentHash: firstDraftHash, updatedAt, headCommitId: initialCommitId },
+			{ id: otherBranchId, documentId: otherDocumentId, name: 'main', draftContentHash: privateContentHash, updatedAt, headCommitId: otherCommitId });
 		commits.splice(0, commits.length,
 			{
 				id: initialCommitId,
 				branchId,
-				content: 'first draft',
+				contentHash: firstDraftHash,
 				hash: 'b500263e8e0ccbe3979fa5b5d093ace4bfcb7c55fbd5d50cfd6d32726830efaf',
 				message: 'Initial commit',
 				authorId: userOne,
@@ -1243,7 +1319,7 @@ function createMemoryPrisma() {
 			{
 				id: earlierCommitId,
 				branchId,
-				content: 'older content',
+				contentHash: olderContentHash,
 				hash: '56dca43205cd394ca8418f4e32d196eddc1e7298f51911ebab688efb580d5230',
 				message: 'Older state',
 				authorId: userOne,
@@ -1255,7 +1331,7 @@ function createMemoryPrisma() {
 			{
 				id: otherCommitId,
 				branchId: otherBranchId,
-				content: 'secret',
+				contentHash: privateContentHash,
 				hash: 'secret-hash',
 				message: 'Private commit',
 				authorId: userTwo,
@@ -1268,5 +1344,5 @@ function createMemoryPrisma() {
 	};
 	reset();
 
-	return { prisma, projects, documents, branches, commits, catchItems, reset };
+	return { prisma, projects, documents, branches, commits, catchItems, redis, reset };
 }

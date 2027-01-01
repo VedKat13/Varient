@@ -1,12 +1,19 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { after } from 'node:test';
 import test from 'node:test';
 import { createCommit, createLineDiff } from '../src/services/commits.js';
+import { setContentStorageAdapter } from '../src/services/contentStore.js';
+import { createMemoryContentStorage } from './helpers/contentStorage.js';
 
 const userId = 'user-1';
 const documentId = 'document-1';
 const branchId = 'branch-1';
 const initialCommitId = 'commit-initial';
+const contentStorage = createMemoryContentStorage();
+setContentStorageAdapter(contentStorage.adapter);
+
+after(() => setContentStorageAdapter(null));
 
 test('creates an immutable full-content snapshot and advances its branch head atomically', async () => {
 	const prisma = createTransactionalPrisma();
@@ -20,7 +27,7 @@ test('creates an immutable full-content snapshot and advances its branch head at
 		{ message: '  Save draft  ', expectedUpdatedAt },
 	);
 
-	assert.equal(result.commit.content, 'draft body');
+	assert.equal(result.commit.contentHash, contentStorage.store(userId, 'draft body'));
 	assert.equal(
 		result.commit.hash,
 		createHash('sha256').update('draft body', 'utf8').digest('hex'),
@@ -66,7 +73,7 @@ test('links later commits to the previous branch head as first parent', async ()
 		documentId,
 		{ message: 'First', expectedUpdatedAt: prisma.state.branch.updatedAt.toISOString() },
 	);
-	prisma.state.branch.draftContent = 'updated draft body';
+	prisma.state.branch.draftContentHash = contentStorage.store(userId, 'updated draft body');
 	const second = await createCommit(
 		prisma.client,
 		userId,
@@ -148,7 +155,7 @@ test('committing one branch leaves another branch draft and head unchanged', asy
 		id: 'branch-feature',
 		documentId,
 		name: 'feature',
-		draftContent: 'feature draft',
+		draftContentHash: contentStorage.store(userId, 'feature draft'),
 		updatedAt: new Date('2026-01-02T00:00:00.000Z'),
 		headCommitId: 'feature-start',
 	};
@@ -166,11 +173,11 @@ test('committing one branch leaves another branch draft and head unchanged', asy
 		},
 	);
 
-	assert.equal(result.commit.content, 'feature draft');
+	assert.equal(result.commit.contentHash, contentStorage.store(userId, 'feature draft'));
 	assert.equal(result.commit.firstParentId, 'feature-start');
 	assert.equal(feature.headCommitId, result.commit.id);
 	assert.equal(prisma.state.branch.headCommitId, initialCommitId);
-	assert.equal(prisma.state.branch.draftContent, 'draft body');
+	assert.equal(prisma.state.branch.draftContentHash, contentStorage.store(userId, 'draft body'));
 });
 
 test('line diff handles identical and empty snapshots', () => {
@@ -252,11 +259,13 @@ test('line diff represents overlapping changes as deletions and additions', () =
 
 function createTransactionalPrisma({ rejectHeadUpdate = false } = {}) {
 	const initialUpdatedAt = new Date('2026-01-01T00:00:00.000Z');
+	const draftContentHash = contentStorage.store(userId, 'draft body');
+	const emptyContentHash = contentStorage.store(userId, '');
 	const state = {
 		document: {
 			id: documentId,
 			projectId: 'project-1',
-			draftContent: 'draft body',
+			draftContentHash,
 			updatedAt: initialUpdatedAt,
 			ownerId: userId,
 		},
@@ -264,7 +273,7 @@ function createTransactionalPrisma({ rejectHeadUpdate = false } = {}) {
 			id: branchId,
 			documentId,
 			name: 'main',
-			draftContent: 'draft body',
+			draftContentHash,
 			updatedAt: initialUpdatedAt,
 			headCommitId: initialCommitId,
 		},
@@ -272,7 +281,7 @@ function createTransactionalPrisma({ rejectHeadUpdate = false } = {}) {
 		commits: [{
 			id: initialCommitId,
 			branchId,
-			content: '',
+			contentHash: emptyContentHash,
 			hash: createHash('sha256').update('', 'utf8').digest('hex'),
 			message: 'Initial commit',
 			authorId: userId,
