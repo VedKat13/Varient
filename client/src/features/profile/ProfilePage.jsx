@@ -40,8 +40,11 @@ export default function ProfilePage() {
 	const [exportError, setExportError] = useState('');
 	const [exportStatus, setExportStatus] = useState('');
 	const [deleteConfirmation, setDeleteConfirmation] = useState('');
+	const [deleteOtp, setDeleteOtp] = useState('');
+	const [deleteOtpSent, setDeleteOtpSent] = useState(false);
 	const [deleting, setDeleting] = useState(false);
 	const [deleteError, setDeleteError] = useState('');
+	const [deleteStatus, setDeleteStatus] = useState('');
 	const metadataAvatarUrl = user?.user_metadata?.avatar_url ?? user?.user_metadata?.picture ?? '';
 
 	useEffect(() => {
@@ -161,6 +164,22 @@ export default function ProfilePage() {
 		setDeleteError('');
 		setDeleting(true);
 		try {
+			if (!deleteOtpSent) {
+				const { error: otpError } = await supabase.auth.signInWithOtp({
+					email: user.email,
+					options: { shouldCreateUser: false },
+				});
+				if (otpError) throw otpError;
+				setDeleteOtpSent(true);
+				setDeleteStatus(`A verification code was sent to ${user.email}.`);
+				return;
+			}
+			const { error: verifyError } = await supabase.auth.verifyOtp({
+				email: user.email,
+				token: deleteOtp.trim(),
+				type: 'email',
+			});
+			if (verifyError) throw verifyError;
 			await apiRequest('/api/v1/profile', {
 				method: 'DELETE',
 				body: { confirmation: deleteConfirmation },
@@ -510,8 +529,20 @@ export default function ProfilePage() {
 												/>
 											</label>
 											<p id="profile-delete-help" className="muted">This action is permanent and cannot be reversed.</p>
+											{deleteOtpSent && <label>
+												Email verification code
+												<input
+													autoComplete="one-time-code"
+													inputMode="numeric"
+													value={deleteOtp}
+													onChange={(event) => { setDeleteOtp(event.target.value); setDeleteError(''); }}
+													aria-label="Email verification code"
+													required
+												/>
+											</label>}
+											{deleteStatus && <p className="success" role="status">{deleteStatus}</p>}
 											{deleteError && <p className="error" role="alert">{deleteError}</p>}
-											<ActionIconButton icon="delete" label={deleting ? 'Deleting account' : 'Delete account'} className="profile-delete-button" type="submit" disabled={deleting || deleteConfirmation !== 'DELETE'} />
+											<ActionIconButton icon="delete" label={deleting ? (deleteOtpSent ? 'Verifying and deleting' : 'Sending code') : (deleteOtpSent ? 'Verify code and delete account' : 'Delete account')} className="profile-delete-button" type="submit" disabled={deleting || deleteConfirmation !== 'DELETE' || (deleteOtpSent && !deleteOtp.trim())} />
 										</form>
 									</div>
 								</section>
